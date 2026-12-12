@@ -1,3 +1,5 @@
+import { createRetryingFetch } from '../http/retrying-fetch.ts';
+
 export const KAKAO_TOKEN_URL = 'https://kauth.kakao.com/oauth/token';
 export const KAKAO_SEND_TO_ME_URL = 'https://kapi.kakao.com/v2/api/talk/memo/default/send';
 
@@ -10,6 +12,8 @@ export type KakaoClientOptions = {
   restApiKey: string;
   clientSecret?: string;
   fetchImpl?: FetchLike;
+  /** 일시적 오류 재시도 대기 시간 기준(테스트용) */
+  retryBaseDelayMs?: number;
 };
 
 export type KakaoTokenSet = {
@@ -60,10 +64,10 @@ export class KakaoMessageClient {
   readonly #clientSecret?: string;
   readonly #fetch: FetchLike;
 
-  constructor({ restApiKey, clientSecret, fetchImpl = fetch }: KakaoClientOptions) {
+  constructor({ restApiKey, clientSecret, fetchImpl = fetch, retryBaseDelayMs }: KakaoClientOptions) {
     this.#restApiKey = restApiKey;
     this.#clientSecret = clientSecret;
-    this.#fetch = fetchImpl;
+    this.#fetch = createRetryingFetch(fetchImpl, { timeoutMs: REQUEST_TIMEOUT_MS, baseDelayMs: retryBaseDelayMs });
   }
 
   async #postForm(url: string, form: Record<string, string>, accessToken?: string): Promise<Response> {
@@ -73,7 +77,6 @@ export class KakaoMessageClient {
       method: 'POST',
       headers,
       body: new URLSearchParams(form),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
   }
 
