@@ -1,4 +1,5 @@
-import type { DailyReport, ReportNotification } from '../../domain/daily-report.ts';
+import { PREFERRED_AREA_LABELS, type ApplicationCandidate } from '../../domain/application-candidates.ts';
+import { PREFERENCE_SUMMARY, type DailyReport } from '../../domain/daily-report.ts';
 
 export const NOTION_API_BASE_URL = 'https://api.notion.com/v1';
 export const NOTION_API_VERSION = '2022-06-28';
@@ -46,20 +47,26 @@ function block(type: string, richText: RichText[]): NotionBlock {
   return { object: 'block', type, [type]: { rich_text: richText } };
 }
 
-function listingDetails(item: ReportNotification): string {
-  const listing = item.listing;
-  if (!listing) return '';
-  const details = [listing.agency, listing.status, listing.applicationPeriod ? `접수 ${listing.applicationPeriod}` : '접수기간 미확인'];
-  if (listing.matchStatus) details.push(`판정: ${listing.matchStatus}`);
-  return ` — ${details.join(' · ')}`;
+function areaDetail(candidate: ApplicationCandidate): string {
+  return candidate.maxExclusiveAreaSqm === undefined ? '평형 미확인' : `최대 전용 ${candidate.maxExclusiveAreaSqm}㎡`;
 }
 
-function notificationBlock(item: ReportNotification): NotionBlock {
-  const listing = item.listing;
-  if (!listing) return block('bulleted_list_item', [text(item.message)]);
-  const richText = [text(listing.title, { url: listing.sourceUrl, bold: true }), text(listingDetails(item))];
-  if (item.kind !== 'new_match') richText.push(text(`\n${item.message}`, { color: 'gray' }));
-  if (listing.matchReason) richText.push(text(`\n판정 근거: ${listing.matchReason}`, { color: 'gray' }));
+function candidateDetails(candidate: ApplicationCandidate): string {
+  return ` — ${[
+    candidate.agency,
+    candidate.program,
+    PREFERRED_AREA_LABELS[candidate.preferredArea],
+    areaDetail(candidate),
+    candidate.applicationPeriod ? `접수 ${candidate.applicationPeriod}` : '접수기간 미확인',
+    `판정: ${candidate.matchStatus}`,
+  ].join(' · ')}`;
+}
+
+function candidateBlock(candidate: ApplicationCandidate): NotionBlock {
+  const richText: RichText[] = [];
+  if (candidate.isNew) richText.push(text('NEW ', { bold: true, color: 'red' }));
+  richText.push(text(candidate.title, { url: candidate.sourceUrl, bold: true }), text(candidateDetails(candidate)));
+  if (candidate.matchReason) richText.push(text(`\n판정 근거: ${candidate.matchReason}`, { color: 'gray' }));
   return block('bulleted_list_item', richText);
 }
 
@@ -69,21 +76,23 @@ export function buildReportBlocks(report: DailyReport): NotionBlock[] {
   const blocks: NotionBlock[] = [
     block('heading_2', [text('수집 현황')]),
     block('bulleted_list_item', [text(`수집 상태: ${report.syncStatusLabel}`, { bold: report.syncStatus !== 'succeeded', color: report.syncStatus === 'succeeded' ? 'default' : 'red' })]),
-    block('bulleted_list_item', [text(`기관별 진행 중 공고: ${agencySummary}`)]),
+    block('bulleted_list_item', [text(`기관별 진행 중 주택 공고: ${agencySummary}`)]),
+    block('bulleted_list_item', [text(`지원 조건: ${PREFERENCE_SUMMARY}, 자격 판정 "가능성 있음"·"추가 확인"`)]),
   ];
 
-  const hasNotifications = report.sections.some((section) => section.items.length);
-  if (!hasNotifications) {
-    blocks.push(block('paragraph', [text('오늘은 새 알림이 없습니다.')]));
+  const hasCandidates = report.sections.some((section) => section.items.length);
+  if (!hasCandidates) {
+    blocks.push(block('paragraph', [text('오늘은 조건에 맞는 지원 후보가 없습니다.')]));
     return blocks;
   }
 
   for (const section of report.sections) {
     if (!section.items.length) continue;
     blocks.push(block('heading_2', [text(`${section.heading} (${section.items.length})`)]));
-    blocks.push(...section.items.slice(0, MAX_ITEMS_PER_SECTION).map(notificationBlock));
+    blocks.push(block('paragraph', [text(section.description, { color: 'gray' })]));
+    blocks.push(...section.items.slice(0, MAX_ITEMS_PER_SECTION).map(candidateBlock));
     const hidden = section.items.length - MAX_ITEMS_PER_SECTION;
-    if (hidden > 0) blocks.push(block('paragraph', [text(`외 ${hidden}건은 사이트 알림 목록에서 확인하세요.`, { color: 'gray' })]));
+    if (hidden > 0) blocks.push(block('paragraph', [text(`외 ${hidden}건은 사이트 공고 목록에서 확인하세요.`, { color: 'gray' })]));
   }
   return blocks;
 }
@@ -93,9 +102,9 @@ function reportProperties(report: DailyReport) {
     제목: { title: [text(report.title)] },
     날짜: { date: { start: report.reportDate } },
     '수집 상태': { select: { name: report.syncStatusLabel } },
-    '새 공고': { number: report.counts.new_match },
-    마감임박: { number: report.counts.deadline },
-    변경: { number: report.counts.listing_changed },
+    추천: { number: report.counts.recommended },
+    '확인 필요': { number: report.counts.needsCheck },
+    '새 공고': { number: report.counts.newCandidates },
   };
 }
 

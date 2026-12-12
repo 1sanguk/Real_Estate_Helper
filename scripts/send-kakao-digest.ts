@@ -1,26 +1,34 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
-  buildDailyDigestText,
-  resolveDigestSyncStatus,
-  type DigestNotificationKind,
-  type LatestSyncRun,
-} from '../domain/daily-digest.ts';
-import { buildDailyReport, type ReportListing, type ReportNotification } from '../domain/daily-report.ts';
+  ELIGIBLE_MATCH_STATUS,
+  NEEDS_CHECK_MATCH_STATUS,
+  selectApplicationCandidates,
+  type ApplicationCandidate,
+  type CandidateSource,
+} from '../domain/application-candidates.ts';
+import { ACTIVE_LISTING_STATUSES, type LhApiRow } from '../domain/dashboard.ts';
+import { buildDailyDigestText, resolveDigestSyncStatus, type LatestSyncRun } from '../domain/daily-digest.ts';
+import { buildDailyReport } from '../domain/daily-report.ts';
 import { KakaoMessageClient } from '../infrastructure/kakao/kakao-message-api.ts';
+import { complexAreaTexts, complexLocationTexts } from '../infrastructure/lh/lh-complex-fields.ts';
 import { NotionReportClient } from '../infrastructure/notion/notion-report-api.ts';
 import { optionalEnv, requiredEnv } from './script-env.ts';
 
-// 매일 Notion에 상세 리포트를 쓰고, 카카오톡 "나에게 보내기"로 요약과 리포트 링크를 보낸다.
+// 매일 내 조건(자격 판정 + 서울·판교 투룸 이상)에 맞는 지원 후보를 골라
+// Notion에 상세 리포트를 쓰고, 카카오톡 "나에게 보내기"로 요약과 리포트 링크를 보낸다.
 
 const DEFAULT_SITE_URL = 'https://1sanguk.github.io/Real_Estate_Helper/';
 const FIRST_DIGEST_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 const DIGEST_BUTTON_TITLE = '상세 리포트 보기';
-const ACTIVE_LISTING_STATUSES = ['공고중', '정정공고중', '접수중'];
 
 type Recipient = { user_id: string; refresh_token: string; last_sent_at: string | null };
-type NotificationRow = { kind: DigestNotificationKind; message: string; source_listing_id: string | null };
-type ListingRow = { source_listing_id: string; title: string; agency: string; application_period: string | null; status: string; source_url: string };
 type MatchRow = { source_listing_id: string; match_status: string; reason: string | null };
+type ListingRow = {
+  source_listing_id: string; title: string; agency: string; program: string; region: string;
+  address: string | null; area: string | null; status: string; application_period: string | null;
+  published_at: string | null; source_url: string;
+};
+type DetailRow = { source_listing_id: string; complexes: LhApiRow[] | null };
 
 async function loadRecipient(db: SupabaseClient): Promise<Recipient> {
   const { data, error } = await db.from('kakao_digest_recipients').select('user_id,refresh_token,last_sent_at').maybeSingle();
@@ -29,47 +37,51 @@ async function loadRecipient(db: SupabaseClient): Promise<Recipient> {
   return data as Recipient;
 }
 
-async function loadNotifications(db: SupabaseClient, userId: string, since: string): Promise<ReportNotification[]> {
-  const { data: rows, error } = await db.from('user_notifications')
-    .select('kind,message,source_listing_id')
-    .eq('user_id', userId)
-    .gt('created_at', since)
-    .order('created_at', { ascending: true });
-  if (error) throw error;
-  const notifications = (rows ?? []) as NotificationRow[];
-  const listingIds = [...new Set(notifications.flatMap((row) => row.source_listing_id ? [row.source_listing_id] : []))];
-  if (!listingIds.length) return notifications.map(({ kind, message }) => ({ kind, message }));
+function toCandidateSource(listing: ListingRow, match: MatchRow, complexes: LhApiRow[]): CandidateSource {
+  return {
+    sourceListingId: listing.source_listing_id,
+    title: listing.title,
+    agency: listing.agency,
+    program: listing.program,
+    region: listing.region,
+    status: listing.status,
+    applicationPeriod: listing.application_period ?? undefined,
+    publishedAt: listing.published_at ?? undefined,
+    sourceUrl: listing.source_url,
+    matchStatus: match.match_status,
+    matchReason: match.reason ?? undefined,
+    addresses: [listing.address ?? '', ...complexLocationTexts(complexes)].filter(Boolean),
+    areaTexts: [listing.area ?? '', ...complexAreaTexts(complexes)].filter(Boolean),
+  };
+}
 
-  const [{ data: listings, error: listingError }, { data: matches, error: matchError }] = await Promise.all([
-    db.from('official_listings')
-      .select('source_listing_id,title,agency,application_period,status,source_url')
-      .in('source_listing_id', listingIds),
-    db.from('user_listing_matches')
-      .select('source_listing_id,match_status,reason')
-      .eq('user_id', userId)
-      .in('source_listing_id', listingIds),
-  ]);
-  if (listingError) throw listingError;
+/** 자격 판정이 "가능성 있음"·"추가 확인"인 진행 중 공고를 읽어 지원 후보를 고른다. */
+async function loadApplicationCandidates(db: SupabaseClient, userId: string, since: Date): Promise<ApplicationCandidate[]> {
+  const { data: matches, error: matchError } = await db.from('user_listing_matches')
+    .select('source_listing_id,match_status,reason')
+    .eq('user_id', userId)
+    .in('match_status', [ELIGIBLE_MATCH_STATUS, NEEDS_CHECK_MATCH_STATUS]);
   if (matchError) throw matchError;
   const matchById = new Map(((matches ?? []) as MatchRow[]).map((match) => [match.source_listing_id, match]));
-  const listingById = new Map(((listings ?? []) as ListingRow[]).map((row): [string, ReportListing] => {
-    const match = matchById.get(row.source_listing_id);
-    return [row.source_listing_id, {
-      sourceListingId: row.source_listing_id,
-      title: row.title,
-      agency: row.agency,
-      applicationPeriod: row.application_period ?? undefined,
-      status: row.status,
-      sourceUrl: row.source_url,
-      matchStatus: match?.match_status,
-      matchReason: match?.reason ?? undefined,
-    }];
-  }));
-  return notifications.map(({ kind, message, source_listing_id }) => ({
-    kind,
-    message,
-    listing: source_listing_id ? listingById.get(source_listing_id) : undefined,
-  }));
+  if (!matchById.size) return [];
+
+  const listingIds = [...matchById.keys()];
+  const [{ data: listings, error: listingError }, { data: details, error: detailError }] = await Promise.all([
+    db.from('official_listings')
+      .select('source_listing_id,title,agency,program,region,address,area,status,application_period,published_at,source_url')
+      .in('source_listing_id', listingIds)
+      .in('status', [...ACTIVE_LISTING_STATUSES]),
+    db.from('listing_details').select('source_listing_id,complexes').in('source_listing_id', listingIds),
+  ]);
+  if (listingError) throw listingError;
+  if (detailError) throw detailError;
+  const complexesById = new Map(((details ?? []) as DetailRow[]).map((row) => [row.source_listing_id, row.complexes ?? []]));
+  const sources = ((listings ?? []) as ListingRow[]).map((listing) => toCandidateSource(
+    listing,
+    matchById.get(listing.source_listing_id)!,
+    complexesById.get(listing.source_listing_id) ?? [],
+  ));
+  return selectApplicationCandidates(sources, since);
 }
 
 async function loadLatestSyncRun(db: SupabaseClient): Promise<LatestSyncRun | null> {
@@ -83,7 +95,7 @@ async function loadLatestSyncRun(db: SupabaseClient): Promise<LatestSyncRun | nu
 }
 
 async function loadActiveListingAgencies(db: SupabaseClient): Promise<string[]> {
-  const { data, error } = await db.from('official_listings').select('agency').in('status', ACTIVE_LISTING_STATUSES);
+  const { data, error } = await db.from('official_listings').select('agency').in('status', [...ACTIVE_LISTING_STATUSES]);
   if (error) throw error;
   return (data ?? []).map((row: { agency: string }) => row.agency);
 }
@@ -113,14 +125,14 @@ const tokens = await kakao.refreshAccessToken(recipient.refresh_token);
 if (tokens.refreshToken) await updateRecipient(db, recipient.user_id, { refresh_token: tokens.refreshToken });
 
 const startedAt = new Date();
-const since = recipient.last_sent_at ?? new Date(startedAt.getTime() - FIRST_DIGEST_LOOKBACK_MS).toISOString();
-const [notifications, latestRun, activeListingAgencies] = await Promise.all([
-  loadNotifications(db, recipient.user_id, since),
+const since = recipient.last_sent_at ? new Date(recipient.last_sent_at) : new Date(startedAt.getTime() - FIRST_DIGEST_LOOKBACK_MS);
+const [candidates, latestRun, activeListingAgencies] = await Promise.all([
+  loadApplicationCandidates(db, recipient.user_id, since),
   loadLatestSyncRun(db),
   loadActiveListingAgencies(db),
 ]);
 const syncStatus = resolveDigestSyncStatus(latestRun, startedAt);
-const report = buildDailyReport({ now: startedAt, syncStatus, notifications, activeListingAgencies });
+const report = buildDailyReport({ now: startedAt, syncStatus, candidates, activeListingAgencies });
 
 // Notion이 실패해도 카카오 요약은 보내고, 실패 사실을 요약과 작업 결과에 남긴다.
 let reportUrl: string | undefined;
@@ -133,10 +145,10 @@ try {
 }
 
 await kakao.sendTextToMe(tokens.accessToken, {
-  text: buildDailyDigestText({ now: startedAt, notifications, syncStatus, reportPublished: Boolean(reportUrl) }),
+  text: buildDailyDigestText({ now: startedAt, candidates, syncStatus, reportPublished: Boolean(reportUrl) }),
   linkUrl: reportUrl ?? optionalEnv('PUBLIC_SITE_URL') ?? DEFAULT_SITE_URL,
   buttonTitle: DIGEST_BUTTON_TITLE,
 });
 await updateRecipient(db, recipient.user_id, { last_sent_at: startedAt.toISOString() });
-console.log(`일일 요약 발송 완료: 알림 ${notifications.length}건, Notion 리포트 ${reportUrl ? '생성' : '실패'}`);
+console.log(`일일 요약 발송 완료: 추천 ${report.counts.recommended}건, 확인 필요 ${report.counts.needsCheck}건, Notion 리포트 ${reportUrl ? '생성' : '실패'}`);
 if (reportError) throw reportError;

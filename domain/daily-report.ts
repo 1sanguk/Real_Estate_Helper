@@ -1,26 +1,12 @@
-import type { DigestNotificationKind, DigestSyncStatus } from './daily-digest.ts';
-
-export type ReportListing = {
-  sourceListingId: string;
-  title: string;
-  agency: string;
-  applicationPeriod?: string;
-  status: string;
-  sourceUrl: string;
-  matchStatus?: string;
-  matchReason?: string;
-};
-
-export type ReportNotification = {
-  kind: DigestNotificationKind;
-  message: string;
-  listing?: ReportListing;
-};
+import type { ApplicationCandidate, CandidateTier } from './application-candidates.ts';
+import type { DigestSyncStatus } from './daily-digest.ts';
+import { TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM } from './housing-preference.ts';
 
 export type ReportSection = {
-  kind: DigestNotificationKind;
+  tier: CandidateTier;
   heading: string;
-  items: ReportNotification[];
+  description: string;
+  items: ApplicationCandidate[];
 };
 
 export type AgencyActiveCount = {
@@ -28,12 +14,18 @@ export type AgencyActiveCount = {
   activeCount: number;
 };
 
+export type ReportCounts = {
+  recommended: number;
+  needsCheck: number;
+  newCandidates: number;
+};
+
 export type DailyReport = {
   reportDate: string;
   title: string;
   syncStatus: DigestSyncStatus;
   syncStatusLabel: string;
-  counts: Record<DigestNotificationKind, number>;
+  counts: ReportCounts;
   sections: ReportSection[];
   agencyCounts: AgencyActiveCount[];
 };
@@ -41,7 +33,7 @@ export type DailyReport = {
 export type DailyReportInput = {
   now: Date;
   syncStatus: DigestSyncStatus;
-  notifications: ReportNotification[];
+  candidates: ApplicationCandidate[];
   activeListingAgencies: string[];
 };
 
@@ -54,10 +46,11 @@ export const SYNC_STATUS_LABELS: Record<DigestSyncStatus, string> = {
   missing: '기록없음',
 };
 
-const SECTION_ORDER: Array<{ kind: DigestNotificationKind; heading: string }> = [
-  { kind: 'deadline', heading: '마감 임박' },
-  { kind: 'new_match', heading: '새로 조건에 맞는 공고' },
-  { kind: 'listing_changed', heading: '관심 공고 변경' },
+export const PREFERENCE_SUMMARY = `서울·판교, 투룸(전용 ${TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM}㎡) 이상`;
+
+const SECTION_ORDER: Array<Omit<ReportSection, 'items'>> = [
+  { tier: 'recommended', heading: '지원 추천', description: '자격 가능성이 있고 투룸 이상 평형이 확인된 공고' },
+  { tier: 'needs-check', heading: '확인 필요', description: '자격 조건이나 평형을 공고문에서 더 확인해야 하는 공고' },
 ];
 
 /** 한국 시간 기준 YYYY-MM-DD 날짜를 만든다. */
@@ -72,13 +65,12 @@ function countActiveListingsByAgency(agencies: string[]): AgencyActiveCount[] {
   }));
 }
 
-/** 하루치 알림을 종류별 섹션으로 묶어 상세 리포트 모델을 만든다. */
-export function buildDailyReport({ now, syncStatus, notifications, activeListingAgencies }: DailyReportInput): DailyReport {
+/** 지원 후보를 추천·확인 필요 섹션으로 묶어 상세 리포트 모델을 만든다. */
+export function buildDailyReport({ now, syncStatus, candidates, activeListingAgencies }: DailyReportInput): DailyReport {
   const reportDate = koreanDateString(now);
-  const sections = SECTION_ORDER.map(({ kind, heading }) => ({
-    kind,
-    heading,
-    items: notifications.filter((item) => item.kind === kind),
+  const sections = SECTION_ORDER.map((section) => ({
+    ...section,
+    items: candidates.filter((candidate) => candidate.tier === section.tier),
   }));
   return {
     reportDate,
@@ -86,9 +78,9 @@ export function buildDailyReport({ now, syncStatus, notifications, activeListing
     syncStatus,
     syncStatusLabel: SYNC_STATUS_LABELS[syncStatus],
     counts: {
-      deadline: sections[0]!.items.length,
-      new_match: sections[1]!.items.length,
-      listing_changed: sections[2]!.items.length,
+      recommended: sections[0]!.items.length,
+      needsCheck: sections[1]!.items.length,
+      newCandidates: candidates.filter((candidate) => candidate.isNew).length,
     },
     sections,
     agencyCounts: countActiveListingsByAgency(activeListingAgencies),

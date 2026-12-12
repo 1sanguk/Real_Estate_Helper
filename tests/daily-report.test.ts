@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildDailyReport, koreanDateString, type ReportNotification } from '../domain/daily-report.ts';
+import type { ApplicationCandidate } from '../domain/application-candidates.ts';
+import { buildDailyReport, koreanDateString } from '../domain/daily-report.ts';
 import {
   buildReportBlocks,
   NOTION_API_BASE_URL,
@@ -10,50 +11,64 @@ import {
 
 const NOW = new Date('2026-12-11T16:30:00Z');
 
-const listing = {
+const recommended: ApplicationCandidate = {
   sourceListingId: 'LH-1',
-  title: '서울 4차 청년 매입임대 예비입주자 모집',
+  title: '성남판교 행복주택 입주자 모집',
   agency: 'LH',
-  applicationPeriod: '2026-12-15~2026-12-17',
+  program: '행복주택',
   status: '공고중',
+  applicationPeriod: '2026-12-15~2026-12-17',
   sourceUrl: 'https://apply.lh.or.kr/notice/1',
   matchStatus: '가능성 있음',
   matchReason: '나이와 무주택 조건을 충족합니다.',
+  tier: 'recommended',
+  preferredArea: 'pangyo',
+  roomFit: 'fits',
+  maxExclusiveAreaSqm: 59.8,
+  isNew: true,
 };
 
-const notifications: ReportNotification[] = [
-  { kind: 'new_match', message: listing.title, listing },
-  { kind: 'deadline', message: '행복주택 공고가 2일 후 마감됩니다.' },
-];
+const needsCheck: ApplicationCandidate = {
+  ...recommended,
+  sourceListingId: 'SH-1',
+  title: '서울 매입임대 입주자 모집',
+  agency: 'SH',
+  tier: 'needs-check',
+  preferredArea: 'seoul',
+  roomFit: 'unknown',
+  maxExclusiveAreaSqm: undefined,
+  isNew: false,
+};
 
 void test('한국 시간 기준 날짜로 리포트를 만든다', () => {
   assert.equal(koreanDateString(NOW), '2026-12-12');
-  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', notifications, activeListingAgencies: ['LH', 'LH', 'SH'] });
+  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', candidates: [recommended, needsCheck], activeListingAgencies: ['LH', 'LH', 'SH'] });
   assert.equal(report.title, '2026-12-12 공공주택 리포트');
-  assert.deepEqual(report.counts, { deadline: 1, new_match: 1, listing_changed: 0 });
+  assert.deepEqual(report.counts, { recommended: 1, needsCheck: 1, newCandidates: 1 });
   assert.deepEqual(report.agencyCounts, [
     { agency: 'LH', activeCount: 2 },
     { agency: 'SH', activeCount: 1 },
     { agency: 'HUG', activeCount: 0 },
   ]);
-  assert.deepEqual(report.sections.map((section) => section.kind), ['deadline', 'new_match', 'listing_changed']);
+  assert.deepEqual(report.sections.map((section) => section.tier), ['recommended', 'needs-check']);
 });
 
-void test('리포트 블록에 공고 원문 링크와 판정 근거를 넣는다', () => {
-  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', notifications, activeListingAgencies: [] });
-  const blocks = buildReportBlocks(report);
-  const serialized = JSON.stringify(blocks);
+void test('리포트 블록에 원문 링크, 지역·평형, 판정 근거를 넣는다', () => {
+  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', candidates: [recommended, needsCheck], activeListingAgencies: [] });
+  const serialized = JSON.stringify(buildReportBlocks(report));
   assert.ok(serialized.includes('"url":"https://apply.lh.or.kr/notice/1"'));
+  assert.ok(serialized.includes('판교 · 최대 전용 59.8㎡'));
+  assert.ok(serialized.includes('서울 · 평형 미확인'));
   assert.ok(serialized.includes('판정 근거: 나이와 무주택 조건을 충족합니다.'));
-  assert.ok(serialized.includes('마감 임박 (1)'));
-  assert.ok(!serialized.includes('관심 공고 변경'));
+  assert.ok(serialized.includes('지원 추천 (1)'));
+  assert.ok(serialized.includes('NEW '));
 });
 
-void test('알림이 없는 날도 수집 현황과 안내를 남긴다', () => {
-  const report = buildDailyReport({ now: NOW, syncStatus: 'failed', notifications: [], activeListingAgencies: [] });
+void test('후보가 없는 날도 수집 현황과 안내를 남긴다', () => {
+  const report = buildDailyReport({ now: NOW, syncStatus: 'failed', candidates: [], activeListingAgencies: [] });
   const serialized = JSON.stringify(buildReportBlocks(report));
   assert.ok(serialized.includes('수집 상태: 실패'));
-  assert.ok(serialized.includes('오늘은 새 알림이 없습니다.'));
+  assert.ok(serialized.includes('오늘은 조건에 맞는 지원 후보가 없습니다.'));
 });
 
 void test('같은 날짜 리포트를 보관 처리한 뒤 새 페이지를 만든다', async () => {
@@ -76,7 +91,7 @@ void test('같은 날짜 리포트를 보관 처리한 뒤 새 페이지를 만�
       return new Response(JSON.stringify(responses.shift()), { status: 200 });
     }) as typeof fetch,
   });
-  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', notifications, activeListingAgencies: [] });
+  const report = buildDailyReport({ now: NOW, syncStatus: 'succeeded', candidates: [recommended], activeListingAgencies: [] });
   const url = await client.publishDailyReport(report);
 
   assert.equal(url, 'https://www.notion.so/new-page');
@@ -86,5 +101,6 @@ void test('같은 날짜 리포트를 보관 처리한 뒤 새 페이지를 만�
   assert.deepEqual([requests[1]?.method, requests[1]?.url, requests[1]?.body], ['PATCH', `${NOTION_API_BASE_URL}/pages/old-page`, { archived: true }]);
   const createBody = requests[2]!.body;
   assert.deepEqual(createBody.parent, { database_id: 'db-1' });
-  assert.deepEqual((createBody.properties as Record<string, unknown>)['새 공고'], { number: 1 });
+  const properties = createBody.properties as Record<string, unknown>;
+  assert.deepEqual([properties['추천'], properties['확인 필요'], properties['새 공고']], [{ number: 1 }, { number: 0 }, { number: 1 }]);
 });

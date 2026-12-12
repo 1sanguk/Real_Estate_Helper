@@ -1,5 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import {
+  ACTIVE_LISTING_STATUSES,
   assessListing,
   isActiveListingStatus,
   mapLhApiResponse,
@@ -13,6 +14,14 @@ import { DEFAULT_SH_RSS_URL, ShApiClient } from '../infrastructure/sh/sh-api.ts'
 import { runListingChangeWorkflow } from '../application/listing-change-workflow.ts';
 import { preserveKnownListingDetails, type ComparableListing } from '../domain/listing-changes.ts';
 import { applicationPeriodFromSchedules } from '../domain/listing-schedule.ts';
+import {
+  isHousingAnnouncement,
+  koreanTodayDigits,
+  reconcileMissingListings,
+  resolveEffectiveStatus,
+  resolveListingDeadline,
+  type StoredListingState,
+} from '../domain/listing-lifecycle.ts';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -46,6 +55,40 @@ function isActiveAnnouncement(row: LhApiRow): boolean {
   return ['공고중', '정정공고중', '접수중'].includes(status);
 }
 
+type StoredActiveListingRow = {
+  source_listing_id: string;
+  agency: string;
+  status: string;
+  program: string | null;
+  application_period: string | null;
+  upper_category: string | null;
+  closing_date: string | null;
+};
+
+/** 이번 수집에 없는 진행 중 공고 가운데 상가·토지와 마감일 지난 공고의 상태를 정리한다. */
+async function closeMissingListings(supabase: SupabaseClient, collectedIds: ReadonlySet<string>, todayDigits: string) {
+  const { data, error } = await supabase.from('official_listings')
+    .select('source_listing_id,agency,status,program,application_period,upper_category:raw_data->>UPP_AIS_TP_NM,closing_date:raw_data->>CLSG_DT')
+    .in('status', [...ACTIVE_LISTING_STATUSES]);
+  if (error) throw error;
+  const stored: StoredListingState[] = ((data ?? []) as StoredActiveListingRow[]).map((row) => ({
+    sourceListingId: row.source_listing_id,
+    agency: row.agency,
+    status: row.status,
+    program: row.program,
+    applicationPeriod: row.application_period,
+    upperCategory: row.upper_category,
+    closingDate: row.closing_date,
+  }));
+  const updates = reconcileMissingListings(stored, collectedIds, todayDigits);
+  for (const status of new Set(updates.map((update) => update.status))) {
+    const ids = updates.filter((update) => update.status === status).map((update) => update.sourceListingId);
+    const { error: updateError } = await supabase.from('official_listings').update({ status }).in('source_listing_id', ids);
+    if (updateError) throw updateError;
+  }
+  if (updates.length) console.log(`수집되지 않은 진행 중 공고 ${updates.length}건의 상태를 정리했습니다.`);
+}
+
 async function main() {
   const supabase = createClient(required('NEXT_PUBLIC_SUPABASE_URL'), required('SUPABASE_SERVICE_ROLE_KEY'), {
     auth: { persistSession: false, autoRefreshToken: false },
@@ -64,7 +107,7 @@ async function main() {
         detailUrl: process.env.LH_SUPPLY_DETAIL_API_URL,
         allowHttpFallback: process.env.LH_ALLOW_HTTP_FALLBACK === 'true',
       });
-      announcementRows = await lhClient.fetchAnnouncements();
+      announcementRows = (await lhClient.fetchAnnouncements()).filter(isHousingAnnouncement);
       const activeAnnouncements = announcementRows.filter(isActiveAnnouncement);
       const supplyRows = await lhClient.fetchSupplies(activeAnnouncements);
       details = await lhClient.fetchDetails(activeAnnouncements);
@@ -95,12 +138,15 @@ async function main() {
       };
     });
     const detailById = new Map(details.map((detail) => [detail.panId, detail]));
-    const allListings = [...listings, ...hugResult.listings, ...shResult.listings].map((listing) => ({
-      ...listing,
-      applicationPeriod: listing.applicationPeriod
+    const closingDateById = new Map(announcementRows.map((row) => [getListingId(row), sourceText(row.CLSG_DT)]));
+    const todayDigits = koreanTodayDigits(new Date());
+    const allListings = [...listings, ...hugResult.listings, ...shResult.listings].map((listing) => {
+      const applicationPeriod = listing.applicationPeriod
         ?? applicationPeriodFromSchedules(detailById.get(listing.id)?.schedules ?? [])
-        ?? undefined,
-    }));
+        ?? undefined;
+      const deadline = resolveListingDeadline({ closingDate: closingDateById.get(listing.id), applicationPeriod });
+      return { ...listing, applicationPeriod, status: resolveEffectiveStatus(listing.status, deadline, todayDigits) };
+    });
     if (!allListings.length) throw new Error('공식 출처에서 유효한 공고를 찾지 못해 기존 데이터를 보존했습니다.');
     const rawById = new Map(announcementRows.map((row) => [getListingId(row), row]));
     for (const [id, row] of shResult.rowsById) rawById.set(id, row);
@@ -122,6 +168,7 @@ async function main() {
     const { error: listingError } = await supabase.from('official_listings')
       .upsert(incomingRows, { onConflict: 'source_listing_id' });
     if (listingError) throw listingError;
+    await closeMissingListings(supabase, new Set(allListings.map((listing) => listing.id)), todayDigits);
     if (changeWorkflow.changes.length) {
       const { error: changeError } = await supabase.from('listing_change_events').upsert(
         changeWorkflow.changes.map((change) => ({
