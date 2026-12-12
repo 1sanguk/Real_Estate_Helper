@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { extractEligibilityRules, extractRequiredDocuments } from '../domain/eligibility-extraction.ts';
 
+void test('도시근로자 소득 비율을 퍼센트 표기와 세 자리 비율까지 그대로 읽는다', () => {
+  const percentOf = (text: string) => extractEligibilityRules(text).find((rule) => rule.ruleKey === 'income_percent_max')?.numericValue;
+  assert.equal(percentOf('월평균소득이 전년도 도시근로자 가구원수별 가구당 월평균소득의 100퍼센트 이하'), 100);
+  assert.equal(percentOf('전년도 도시근로자 가구원수별 가구당 월평균소득의 110% 이하'), 110);
+});
+
 void test('공고문에서 연령·자산·자동차·무주택 규칙을 근거와 함께 추출한다', () => {
   const text = '신청자는 만 19세 이상 만 39세 이하인 무주택세대구성원이어야 한다. 총자산은 34,500만원 이하, 자동차 가액은 3,708만원 이하이다.';
   const rules = extractEligibilityRules(text);

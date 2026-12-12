@@ -75,8 +75,9 @@ export function extractEligibilityRules(text: string): ExtractedRule[] {
   if (asset) add({ ruleKey: 'total_assets_max', operator: 'lte', numericValue: Number(asset[1].replaceAll(',', '')), textValue: null, description: `총자산 ${asset[1]}만원 이하`, evidenceText: evidenceAround(normalized, asset.index, asset[0].length), confidence: 0.85 });
   const car = /자동차[^.。\n]{0,100}?([0-9][0-9,]*)\s*만원\s*이하/.exec(normalized);
   if (car) add({ ruleKey: 'car_value_max', operator: 'lte', numericValue: Number(car[1].replaceAll(',', '')), textValue: null, description: `자동차 가액 ${car[1]}만원 이하`, evidenceText: evidenceAround(normalized, car.index, car[0].length), confidence: 0.85 });
-  const income = /도시근로자[^.。\n]{0,140}?월평균소득[^.。\n]{0,100}?(\d{2,3})\s*%\s*이하/.exec(normalized);
-  if (income) add({ ruleKey: 'income_percent_max', operator: 'lte', numericValue: Number(income[1]), textValue: null, description: `도시근로자 월평균소득 ${income[1]}% 이하`, evidenceText: evidenceAround(normalized, income.index, income[0].length), confidence: 0.75 });
+  // "110%"의 뒷자리만 "10%"로 읽지 않도록 숫자 앞이 숫자가 아니어야 한다. "100퍼센트" 표기도 읽는다.
+  const income = /도시근로자[^.。\n]{0,140}?월평균\s*소득[^.。\n]{0,100}?(?<!\d)(\d{2,3})\s*(?:%|퍼센트)\s*이하/.exec(normalized);
+  if (income) add({ ruleKey: 'income_percent_max', operator: 'lte', numericValue: Number(income[1]), textValue: null, description: `도시근로자 월평균소득 ${income[1]}% 이하`, evidenceText: evidenceAround(normalized, income.index, income[0].length), confidence: 0.8 });
   const householdIncomePattern = /([1-9])\s*인\s*가구[^.。\n]{0,100}?([1-9][0-9,]{5,})\s*원/g;
   for (const match of normalized.matchAll(householdIncomePattern)) {
     const householdSize = Number(match[1]);

@@ -47,7 +47,28 @@ test('공고 조건별 충족·미충족·확인 필요 근거를 반환한다',
   ]);
   assert.equal(checks.find((check) => check.label === '무주택')?.status, '충족');
   assert.equal(checks.find((check) => check.label === '총자산')?.status, '미충족');
-  assert.equal(checks.find((check) => check.label === '소득')?.status, '확인 필요');
+  // 1인 가구 월 180만원은 도시근로자 월평균소득 100%(약 381만원) 이하
+  assert.equal(checks.find((check) => check.label === '소득')?.status, '충족');
+});
+
+void test('소득 비율 기준을 가구원 수별 금액으로 판정하고 표의 우선공급 구간 금액은 상한으로 쓰지 않는다', () => {
+  const listing = mapLhApiResponse([{ PAN_ID: 'income', PAN_NM: '경기 의료안심주택 모집공고', CNP_CD_NM: '경기도' }], [])[0];
+  const rules = [
+    { rule_key: 'income_percent_max', operator: 'lte', numeric_value: 70, text_value: null, description: '도시근로자 월평균소득 70% 이하', confidence: 0.8 },
+    { rule_key: 'monthly_income_max', operator: 'lte', numeric_value: 266, text_value: '1', description: '1인 가구 월평균소득 2,669,354원 이하', confidence: 0.8 },
+  ];
+  const general = { ...completeProfile, residence_region: '경기도' };
+  assert.equal(assessListingWithRules({ ...general, monthly_income: 250 }, mapLhApiResponse([{ PAN_ID: 'g', PAN_NM: '경기 국민임대', CNP_CD_NM: '경기도' }], [])[0], rules).status, '가능성 있음');
+  const needsCheck = assessListingWithRules({ ...general, monthly_income: 300 }, mapLhApiResponse([{ PAN_ID: 'g', PAN_NM: '경기 국민임대', CNP_CD_NM: '경기도' }], [])[0], rules);
+  assert.equal(needsCheck.status, '추가 확인');
+  assert.match(needsCheck.reason, /가산/);
+  assert.equal(assessListingWithRules({ ...general, monthly_income: 400 }, listing, rules).status, '어려움');
+});
+
+void test('신혼·신생아 공고가 아니면 자녀·태아 요건을 판정에 쓰지 않는다', () => {
+  const childrenRule = { rule_key: 'children_required', operator: 'eq', numeric_value: null, text_value: 'true', description: '자녀 또는 태아 요건', confidence: 0.7 };
+  const youthListing = mapLhApiResponse([{ PAN_ID: 'y', PAN_NM: '경기 청년 매입임대 모집공고', CNP_CD_NM: '경기도' }], [])[0];
+  assert.equal(assessListingWithRules(completeProfile, youthListing, [childrenRule]).status, '가능성 있음');
 });
 
 void test('졸업 후 기간은 대학생·취업준비생 자격 조건이라 청년 나이면 따지지 않고 넘겨도 탈락시키지 않는다', () => {
@@ -55,7 +76,7 @@ void test('졸업 후 기간은 대학생·취업준비생 자격 조건이라 �
   const listing = mapLhApiResponse([{ PAN_ID: 'happy', PAN_NM: '경기 행복주택 예비입주자 모집공고', CNP_CD_NM: '경기도' }], [])[0];
   const youth = { ...completeProfile, graduation_date: '2015-02-20' };
   assert.equal(assessListingWithRules(youth, listing, [graduationRule]).status, '가능성 있음');
-  assert.equal(getEligibilityChecks(youth, listing, [graduationRule]).find((check) => check.label === '졸업 후 기간')?.status, '충족');
+  assert.equal(getEligibilityChecks(youth, listing, [graduationRule]).some((check) => check.label === '졸업 후 기간'), false);
   const older = { ...youth, birth_date: '1980-01-01' };
   assert.equal(assessListingWithRules(older, listing, [graduationRule]).status, '추가 확인');
 });

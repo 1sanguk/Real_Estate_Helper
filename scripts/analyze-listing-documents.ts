@@ -37,6 +37,21 @@ for (const attachment of attachments ?? []) {
   if (!current || score(attachment) > score(current)) selected.set(attachment.source_listing_id, attachment);
 }
 
+/** 공고의 자격 규칙을 이 공고문에서 새로 뽑은 규칙으로 바꾼다. 추출 규칙이 나아져도 예전에 잘못 뽑힌 규칙이 남지 않게 지운 뒤 넣는다. */
+async function replaceEligibilityRules(sourceListingId: string, attachmentId: string, text: string, analyzedAt: string) {
+  const rules = extractEligibilityRules(text).map((rule) => ({
+    source_listing_id: sourceListingId, attachment_id: attachmentId,
+    rule_key: rule.ruleKey, operator: rule.operator, numeric_value: rule.numericValue,
+    text_value: rule.textValue, description: rule.description,
+    evidence_text: rule.evidenceText, confidence: rule.confidence, analyzed_at: analyzedAt,
+  }));
+  const { error: deleteError } = await db.from('listing_eligibility_rules').delete().eq('source_listing_id', sourceListingId);
+  if (deleteError) throw deleteError;
+  if (!rules.length) return;
+  const { error } = await db.from('listing_eligibility_rules').upsert(rules, { onConflict: 'source_listing_id,rule_key,description' });
+  if (error) throw error;
+}
+
 let succeeded = 0;
 const pending = [...selected.values()].filter((attachment) =>
   process.env.FORCE_DOCUMENT_ANALYSIS === 'true' || !completedIds.has(attachment.id));
@@ -51,21 +66,12 @@ for (const attachment of pending) {
       error_message: null, analyzed_at: now,
     }, { onConflict: 'attachment_id' });
     if (analysisError) throw analysisError;
-    const rules = extractEligibilityRules(text).map((rule) => ({
-      source_listing_id: attachment.source_listing_id, attachment_id: attachment.id,
-      rule_key: rule.ruleKey, operator: rule.operator, numeric_value: rule.numericValue,
-      text_value: rule.textValue, description: rule.description,
-      evidence_text: rule.evidenceText, confidence: rule.confidence, analyzed_at: now,
-    }));
+    await replaceEligibilityRules(attachment.source_listing_id, attachment.id, text, now);
     const documents = extractRequiredDocuments(text).map((document) => ({
       source_listing_id: attachment.source_listing_id, attachment_id: attachment.id,
       document_name: document.documentName, requirement_type: document.requirementType,
       issuer: document.issuer, evidence_text: document.evidenceText, analyzed_at: now,
     }));
-    if (rules.length) {
-      const { error } = await db.from('listing_eligibility_rules').upsert(rules, { onConflict: 'source_listing_id,rule_key,description' });
-      if (error) throw error;
-    }
     if (documents.length) {
       const { error } = await db.from('listing_required_documents').upsert(documents, { onConflict: 'source_listing_id,document_name,requirement_type' });
       if (error) throw error;
@@ -93,6 +99,25 @@ for (const attachment of pending) {
   }
 }
 console.log(`문서 분석 완료: 전체 ${selected.size}건, 신규 대상 ${pending.length}건, 성공 ${succeeded}건`);
+
+// 이미 분석한 공고문도 저장된 텍스트로 자격 규칙을 다시 뽑는다. 다시 내려받지 않으므로 추출 규칙을 고친 효과가 바로 반영된다.
+const pendingIds = new Set(pending.map((attachment) => attachment.id));
+const refreshTargets = [...selected.values()].filter((attachment) => completedIds.has(attachment.id) && !pendingIds.has(attachment.id));
+let refreshed = 0;
+if (refreshTargets.length) {
+  const { data: storedTexts, error: storedTextError } = await db.from('listing_document_analyses')
+    .select('attachment_id,source_listing_id,text_content')
+    .in('attachment_id', refreshTargets.map((attachment) => attachment.id))
+    .eq('extraction_status', 'succeeded');
+  if (storedTextError) throw storedTextError;
+  const now = new Date().toISOString();
+  for (const stored of storedTexts ?? []) {
+    if (!stored.text_content) continue;
+    await replaceEligibilityRules(stored.source_listing_id, stored.attachment_id, stored.text_content, now);
+    refreshed++;
+  }
+}
+console.log(`자격 규칙 다시 추출: 대상 ${refreshTargets.length}건, 완료 ${refreshed}건`);
 
 // LH 매입임대의 주택별 전용면적·방 수는 첨부 "공급주택목록"(xlsx)에만 있으므로 따로 읽어 둔다.
 // 후보 판별은 공고문 분석 결과와 함께 이 텍스트에서 평형을 찾는다.

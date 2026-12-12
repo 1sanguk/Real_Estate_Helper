@@ -1,4 +1,5 @@
-import { assessTargetGroup, isWithinYouthAge } from './target-group.ts';
+import { assessTargetGroup } from './target-group.ts';
+import { evaluateIncomePercentRule, isOtherTargetGroupRule } from './rule-applicability.ts';
 
 export type DashboardProfile = {
   birth_date: string | null;
@@ -332,8 +333,10 @@ export function getEligibilityChecks(
       ]
     : rules;
 
+  const hasIncomePercentRule = effectiveRules.some((rule) => rule.rule_key === 'income_percent_max' && rule.numeric_value != null);
   for (const rule of effectiveRules) {
     let check: EligibilityCheck | null = null;
+    if (isOtherTargetGroupRule(rule, listing.title, age)) continue;
     if (rule.confidence != null && rule.confidence < 0.8) {
       checks.push({ key: `review-${rule.rule_key}-${rule.description}`, label: rule.description, status: '확인 필요', detail: '자동 추출 신뢰도가 낮아 공식 원문 또는 관리자 검수가 필요합니다.' });
       continue;
@@ -368,13 +371,16 @@ export function getEligibilityChecks(
         detail: carValue == null ? '자동차 가액 입력이 필요합니다.' : `${carValue.toLocaleString()}만원 / 기준 ${rule.numeric_value.toLocaleString()}만원 이하`,
       };
     } else if (rule.rule_key === 'income_percent_max') {
+      const income = evaluateIncomePercentRule(rule.numeric_value, profile.monthly_income, profile.household_size);
       check = {
         key: `income-${rule.numeric_value ?? rule.text_value ?? 'rule'}`,
         label: '소득',
-        status: '확인 필요',
-        detail: `${rule.description} — 가구원 수별 기준금액은 공식 공고문에서 확인해야 합니다.`,
+        status: income.status,
+        detail: `${rule.description} — ${income.detail}`,
       };
     } else if (rule.rule_key === 'monthly_income_max' && rule.numeric_value != null) {
+      // 공고문 표의 가구원별 금액은 우선공급 구간(50% 등)이 섞여 뽑히므로, 비율 기준이 있으면 그것으로 판정한다.
+      if (hasIncomePercentRule) continue;
       const applies = !rule.text_value || Number(rule.text_value) === profile.household_size;
       if (!applies) continue;
       check = {
@@ -409,12 +415,7 @@ export function getEligibilityChecks(
       };
     } else if (rule.rule_key === 'graduation_years_max' && rule.numeric_value != null) {
       const graduationYears = yearsSince(profile.graduation_date);
-      check = isWithinYouthAge(age) ? {
-        key: `graduation-${rule.numeric_value}`,
-        label: '졸업 후 기간',
-        status: '충족',
-        detail: `청년 나이라 졸업 시기는 따지지 않습니다(졸업 후 ${rule.numeric_value}년 이내는 대학생·취업준비생 자격).`,
-      } : {
+      check = {
         key: `graduation-${rule.numeric_value}`,
         label: '졸업 후 기간',
         // 졸업 후 기간은 대학생·취업준비생 자격에만 붙으므로 넘겨도 다른 계층으로 지원할 수 있다.
@@ -488,7 +489,9 @@ export function assessListingWithRules(
   const unmet: string[] = [];
   const unknown: string[] = [];
   let checked = 0;
+  const hasIncomePercentRule = rules.some((rule) => rule.rule_key === 'income_percent_max' && rule.numeric_value != null);
   for (const rule of rules) {
+    if (isOtherTargetGroupRule(rule, listing.title, age)) continue;
     if (rule.confidence != null && rule.confidence < 0.8) {
       unknown.push(rule.description);
       continue;
@@ -503,8 +506,14 @@ export function assessListingWithRules(
       profile.car_value == null ? unknown.push('자동차 가액') : profile.car_value > rule.numeric_value ? unmet.push(rule.description) : checked++;
     else if (rule.rule_key === 'homeless_required')
       profile.is_homeless == null ? unknown.push('무주택 여부') : !profile.is_homeless ? unmet.push(rule.description) : checked++;
-    else if (rule.rule_key === 'income_percent_max') unknown.push('가구원별 소득 기준');
-    else if (rule.rule_key === 'monthly_income_max' && rule.numeric_value != null) {
+    else if (rule.rule_key === 'income_percent_max') {
+      const income = evaluateIncomePercentRule(rule.numeric_value, profile.monthly_income, profile.household_size);
+      if (income.status === '충족') checked++;
+      else if (income.status === '미충족') unmet.push(`${rule.description}(${income.detail})`);
+      else unknown.push(`${rule.description}(${income.detail})`);
+    } else if (rule.rule_key === 'monthly_income_max' && rule.numeric_value != null) {
+      // 공고문 표의 가구원별 금액은 우선공급 구간(50% 등)이 섞여 뽑히므로, 비율 기준이 있으면 그것으로 판정한다.
+      if (hasIncomePercentRule) continue;
       if (rule.text_value && Number(rule.text_value) !== profile.household_size) continue;
       profile.monthly_income == null ? unknown.push('월평균소득') : profile.monthly_income > rule.numeric_value ? unmet.push(rule.description) : checked++;
     }
@@ -517,8 +526,7 @@ export function assessListingWithRules(
       const years = yearsSince(profile.residence_start_date);
       years == null ? unknown.push('거주 기간') : years * 12 < rule.numeric_value ? unmet.push(rule.description) : checked++;
     } else if (rule.rule_key === 'graduation_years_max' && rule.numeric_value != null) {
-      // 대학생·취업준비생 자격에만 붙는 조건이다. 청년 나이면 따지지 않고, 넘겨도 다른 계층 가능성이 있어 탈락시키지 않는다.
-      if (isWithinYouthAge(age)) continue;
+      // 대학생·취업준비생 자격에만 붙는 조건이라(청년 나이면 isOtherTargetGroupRule에서 뺀다) 넘겨도 다른 계층 가능성이 있어 탈락시키지 않는다.
       const years = yearsSince(profile.graduation_date);
       if (years != null && years <= rule.numeric_value) checked++;
       else unknown.push('졸업 후 기간(대학생·취업준비생 자격)');
