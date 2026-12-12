@@ -20,6 +20,8 @@ export type PreferenceListing = {
   addresses: string[];
   /** "전용 39.48~59.8㎡", "51.18 ~ 84.64" 같은 면적 문구 */
   areaTexts: string[];
+  /** 공고문 본문(PDF 텍스트). 면적이 없을 때 방 개수 표현을 찾는 데 쓴다. */
+  documentTexts?: string[];
 };
 
 export type PreferenceAssessment = {
@@ -52,7 +54,26 @@ export function parseExclusiveAreas(text: string): number[] {
     .filter((value) => value >= MIN_PLAUSIBLE_AREA_SQM && value <= MAX_PLAUSIBLE_AREA_SQM);
 }
 
-export function assessRoomFit(areaTexts: string[]): Pick<PreferenceAssessment, 'roomFit' | 'maxExclusiveAreaSqm'> {
+const MIN_TWO_ROOM_COUNT = 2;
+// 1인 단독 거주용(기숙사·창업자 주택)임을 제목에서 바로 알 수 있는 표현
+const SINGLE_OCCUPANCY_TITLE_WORDS = ['기숙사', '도전숙'];
+const ROOM_COUNT_WORDS: Record<string, number> = { 원룸: 1, 투룸: 2, 쓰리룸: 3 };
+const MAX_PLAUSIBLE_ROOM_COUNT = 5;
+
+/** 공고문 문구에서 "2룸", "방 2개", "투룸", "원룸" 같은 방 개수 표현을 모두 꺼낸다. */
+export function parseRoomCounts(text: string): number[] {
+  const counts: number[] = [];
+  for (const match of text.matchAll(/(?<!\d)(\d)\s*룸|방\s*(\d)\s*개|원룸|투룸|쓰리룸/g)) {
+    const digit = match[1] ?? match[2];
+    const count = digit ? Number(digit) : ROOM_COUNT_WORDS[match[0]]!;
+    if (count >= 1 && count <= MAX_PLAUSIBLE_ROOM_COUNT) counts.push(count);
+  }
+  return counts;
+}
+
+type RoomFitAssessment = Pick<PreferenceAssessment, 'roomFit' | 'maxExclusiveAreaSqm'>;
+
+function roomFitFromArea(areaTexts: string[]): RoomFitAssessment {
   const areas = areaTexts.flatMap(parseExclusiveAreas);
   if (!areas.length) return { roomFit: 'unknown' };
   const maxExclusiveAreaSqm = Math.max(...areas);
@@ -62,9 +83,24 @@ export function assessRoomFit(areaTexts: string[]): Pick<PreferenceAssessment, '
   };
 }
 
+/**
+ * 투룸 이상 평형이 있는지 판단한다.
+ * 1. 공고문에 방 2개 이상 표현이 있으면 투룸 이상
+ * 2. 없으면 전용면적 기준(TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM)
+ * 3. 면적도 모르면 원룸 표현만 있거나 1인 거주용 제목일 때 제외, 그 밖에는 확인 필요
+ */
+export function assessRoomFit(areaTexts: string[], documentTexts: string[] = [], title = ''): RoomFitAssessment {
+  const roomCounts = documentTexts.flatMap(parseRoomCounts);
+  const byArea = roomFitFromArea(areaTexts);
+  if (roomCounts.some((count) => count >= MIN_TWO_ROOM_COUNT)) return { ...byArea, roomFit: 'fits' };
+  if (byArea.roomFit !== 'unknown') return byArea;
+  if (roomCounts.length || SINGLE_OCCUPANCY_TITLE_WORDS.some((word) => title.includes(word))) return { roomFit: 'too-small' };
+  return byArea;
+}
+
 export function assessHousingPreference(listing: PreferenceListing): PreferenceAssessment {
   return {
     preferredArea: resolvePreferredArea([listing.region, listing.title, ...listing.addresses]),
-    ...assessRoomFit(listing.areaTexts),
+    ...assessRoomFit(listing.areaTexts, listing.documentTexts, listing.title),
   };
 }

@@ -48,7 +48,8 @@ function block(type: string, richText: RichText[]): NotionBlock {
 }
 
 function areaDetail(candidate: ApplicationCandidate): string {
-  return candidate.maxExclusiveAreaSqm === undefined ? '평형 미확인' : `최대 전용 ${candidate.maxExclusiveAreaSqm}㎡`;
+  if (candidate.maxExclusiveAreaSqm !== undefined) return `최대 전용 ${candidate.maxExclusiveAreaSqm}㎡`;
+  return candidate.roomFit === 'fits' ? '공고문에 방 2개 이상 표기' : '평형 미확인';
 }
 
 function candidateDetails(candidate: ApplicationCandidate): string {

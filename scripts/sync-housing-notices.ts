@@ -61,6 +61,7 @@ type StoredActiveListingRow = {
   status: string;
   program: string | null;
   application_period: string | null;
+  published_at: string | null;
   upper_category: string | null;
   closing_date: string | null;
 };
@@ -68,7 +69,7 @@ type StoredActiveListingRow = {
 /** 이번 수집에 없는 진행 중 공고 가운데 상가·토지와 마감일 지난 공고의 상태를 정리한다. */
 async function closeMissingListings(supabase: SupabaseClient, collectedIds: ReadonlySet<string>, todayDigits: string) {
   const { data, error } = await supabase.from('official_listings')
-    .select('source_listing_id,agency,status,program,application_period,upper_category:raw_data->>UPP_AIS_TP_NM,closing_date:raw_data->>CLSG_DT')
+    .select('source_listing_id,agency,status,program,application_period,published_at,upper_category:raw_data->>UPP_AIS_TP_NM,closing_date:raw_data->>CLSG_DT')
     .in('status', [...ACTIVE_LISTING_STATUSES]);
   if (error) throw error;
   const stored: StoredListingState[] = ((data ?? []) as StoredActiveListingRow[]).map((row) => ({
@@ -77,6 +78,7 @@ async function closeMissingListings(supabase: SupabaseClient, collectedIds: Read
     status: row.status,
     program: row.program,
     applicationPeriod: row.application_period,
+    publishedAt: row.published_at,
     upperCategory: row.upper_category,
     closingDate: row.closing_date,
   }));

@@ -48,6 +48,15 @@ void test('이번 수집에 없는 진행 중 공고를 정리한다', () => {
   ]);
 });
 
+void test('마감일을 모르는 공고는 게시 후 30일이 지나야 접수마감으로 본다', () => {
+  const updates = reconcileMissingListings([
+    { sourceListingId: 'old', agency: 'SH', status: '공고중', publishedAt: '2026-11-11' },
+    { sourceListingId: 'recent', agency: 'SH', status: '공고중', publishedAt: '2026-11-12' },
+    { sourceListingId: 'no-date', agency: 'SH', status: '공고중' },
+  ], new Set(), TODAY);
+  assert.deepEqual(updates, [{ sourceListingId: 'old', status: CLOSED_LISTING_STATUS }]);
+});
+
 void test('한국 시간 기준 오늘 날짜를 쓴다', () => {
   assert.equal(koreanTodayDigits(new Date('2026-12-11T16:30:00Z')), '20261212');
 });

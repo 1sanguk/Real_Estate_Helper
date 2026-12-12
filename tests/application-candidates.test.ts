@@ -5,7 +5,7 @@ import {
   selectApplicationCandidates,
   type CandidateSource,
 } from '../domain/application-candidates.ts';
-import { assessRoomFit, parseExclusiveAreas, resolvePreferredArea } from '../domain/housing-preference.ts';
+import { assessRoomFit, parseExclusiveAreas, parseRoomCounts, resolvePreferredArea } from '../domain/housing-preference.ts';
 
 const SINCE = new Date('2026-12-11T07:00:00Z');
 
@@ -40,6 +40,16 @@ void test('전용면적 35㎡ 이상 평형이 있으면 투룸으로 본다', (
   assert.deepEqual(assessRoomFit(['51.18 ~ 84.64']), { roomFit: 'fits', maxExclusiveAreaSqm: 84.64 });
   assert.deepEqual(assessRoomFit(['전용 16.5~29.9㎡']), { roomFit: 'too-small', maxExclusiveAreaSqm: 29.9 });
   assert.deepEqual(assessRoomFit([]), { roomFit: 'unknown' });
+});
+
+void test('면적이 없으면 공고문의 방 개수 표현으로 투룸 여부를 판단한다', () => {
+  assert.deepEqual(parseRoomCounts('주택형 : 평균전용면적 + C 또는 E (C : 방 2개, E : 방 3개)'), [2, 3]);
+  assert.deepEqual(parseRoomCounts('공급 호실 2룸 1실, 원룸 3실 / 10:00 2026.12.1'), [2, 1]);
+  assert.equal(assessRoomFit([], ['C : 방 2개']).roomFit, 'fits');
+  assert.equal(assessRoomFit(['전용 33.86㎡'], ['2룸']).roomFit, 'fits');
+  assert.equal(assessRoomFit([], ['원룸형 공공기숙사']).roomFit, 'too-small');
+  assert.equal(assessRoomFit([], [], '[서울지역본부] 기숙사형 청년주택').roomFit, 'too-small');
+  assert.equal(assessRoomFit([], ['방개수 표 참조']).roomFit, 'unknown');
 });
 
 void test('자격과 평형으로 추천·확인 필요를 나눈다', () => {

@@ -8,7 +8,7 @@ const USER_AGENT = 'PublicHousingCollector/1.0 (+https://github.com/parksteve/Re
 const EXCLUDED_TITLE_WORDS = [
   '접수결과', '접수 결과', '접수마감', '접수 마감', '당첨자', '계약결과', '계약 결과',
   '입주 안내', '서류심사대상자', '공급대상자 발표', '예비대상자 발표', '채용', '입찰',
-  '상가', '토지 매각', '분양 2차 공고',
+  '상가', '토지 매각', '분양 2차 공고', '계약안내', '계약 안내',
 ];
 // "입주자 모집공고문.pdf"뿐 아니라 "1_[공고문] ….pdf"처럼 공고문이라고만 적은 첨부도 모집공고문으로 본다.
 const RECRUITMENT_NOTICE_FILE_PATTERN = /모집\s*공고|공고문/;
@@ -97,8 +97,13 @@ function normalizeDate(year: string, month: string, day: string): string {
   return `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
 }
 
+/** 공고문에 흔한 "'26. 10. 13.", "26.09.28." 같은 두 자리 연도를 "2026.10.13"으로 바꾼다. */
+export function expandTwoDigitYears(text: string): string {
+  return text.replace(/(?<![\d.])['‘’]?(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)/g, '20$1.$2.$3');
+}
+
 export function extractShApplicationPeriod(text: string): string | undefined {
-  const normalized = textContent(text).replace(/[()]/g, ' ');
+  const normalized = expandTwoDigitYears(textContent(text)).replace(/[()]/g, ' ');
   const labeled = normalized.match(
     /(?:청약\s*접수|신청\s*기간|접수\s*기간|입주\s*신청)[^\d]{0,30}(20\d{2})[.\-/년]\s*(\d{1,2})[.\-/월]\s*(\d{1,2})일?[^~～\d]{0,20}[~～-]\s*(?:(20\d{2})[.\-/년]\s*)?(\d{1,2})[.\-/월]\s*(\d{1,2})일?/i,
   );

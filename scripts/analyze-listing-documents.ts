@@ -86,3 +86,27 @@ for (const attachment of pending) {
   }
 }
 console.log(`문서 분석 완료: 전체 ${selected.size}건, 신규 대상 ${pending.length}건, 성공 ${succeeded}건`);
+
+// 이미 분석한 SH 공고문이라도 접수기간 추출 규칙이 나아지면 다시 읽어 비어 있는 접수기간을 채운다.
+const { data: shWithoutPeriod, error: shError } = await db.from('official_listings')
+  .select('source_listing_id').eq('agency', 'SH').is('application_period', null)
+  .in('status', ['공고중', '정정공고중', '접수중']);
+if (shError) throw shError;
+const shIds = (shWithoutPeriod ?? []).map((item) => item.source_listing_id);
+if (shIds.length) {
+  const { data: analyses, error: analysisError } = await db.from('listing_document_analyses')
+    .select('source_listing_id,text_content').in('source_listing_id', shIds).eq('extraction_status', 'succeeded');
+  if (analysisError) throw analysisError;
+  let filled = 0;
+  for (const analysis of analyses ?? []) {
+    const applicationPeriod = analysis.text_content ? extractShApplicationPeriod(analysis.text_content) : undefined;
+    if (!applicationPeriod) continue;
+    const { error } = await db.from('official_listings').update({
+      application_period: applicationPeriod,
+      status: shApplicationStatus(applicationPeriod),
+    }).eq('source_listing_id', analysis.source_listing_id);
+    if (error) throw error;
+    filled++;
+  }
+  console.log(`SH 접수기간 보완: 대상 ${shIds.length}건, 채움 ${filled}건`);
+}

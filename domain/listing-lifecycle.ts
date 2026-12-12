@@ -68,7 +68,24 @@ export type StoredListingState = ListingDeadlineSource & {
   status: string;
   upperCategory?: string | null;
   program?: string | null;
+  publishedAt?: string | null;
 };
+
+/**
+ * 마감일을 끝내 알 수 없는 공고가 수집 대상(예: SH RSS 최근 목록)에서 빠진 뒤
+ * 게시일로부터 이 기간이 지나면 접수가 끝난 것으로 본다. 공공주택 접수는 보통 게시 후 몇 주 안에 끝난다.
+ */
+export const UNKNOWN_DEADLINE_STALE_DAYS = 30;
+
+function daysBetween(fromDigits: string, toDigits: string): number {
+  const toDate = (digits: string) => Date.UTC(Number(digits.slice(0, 4)), Number(digits.slice(4, 6)) - 1, Number(digits.slice(6)));
+  return Math.floor((toDate(toDigits) - toDate(fromDigits)) / (24 * 60 * 60 * 1000));
+}
+
+function isStaleWithoutDeadline(publishedAt: string | null | undefined, todayDigits: string): boolean {
+  const published = toDateDigits(publishedAt);
+  return Boolean(published && daysBetween(published, todayDigits) > UNKNOWN_DEADLINE_STALE_DAYS);
+}
 
 export type ListingStatusUpdate = { sourceListingId: string; status: string };
 
@@ -76,7 +93,8 @@ export type ListingStatusUpdate = { sourceListingId: string; status: string };
  * 이번 수집에 들어오지 않은 기존 공고 중 진행 중으로 남은 것을 정리한다.
  * - LH 상가·토지 공고: 수집 제외
  * - 마감일이 지난 공고: 접수마감
- * 마감일을 모르거나 아직 남은 공고는 기관 응답에서 잠시 빠졌을 수 있으므로 그대로 둔다.
+ * - 마감일을 모르는데 게시 후 UNKNOWN_DEADLINE_STALE_DAYS일이 지난 공고: 접수마감
+ * 마감일이 아직 남았거나 최근 공고는 기관 응답에서 잠시 빠졌을 수 있으므로 그대로 둔다.
  */
 export function reconcileMissingListings(
   stored: StoredListingState[],
@@ -90,7 +108,10 @@ export function reconcileMissingListings(
       updates.push({ sourceListingId: listing.sourceListingId, status: EXCLUDED_LISTING_STATUS });
       continue;
     }
-    const nextStatus = resolveEffectiveStatus(listing.status, resolveListingDeadline(listing), todayDigits);
+    const deadline = resolveListingDeadline(listing);
+    const nextStatus = deadline
+      ? resolveEffectiveStatus(listing.status, deadline, todayDigits)
+      : isStaleWithoutDeadline(listing.publishedAt, todayDigits) ? CLOSED_LISTING_STATUS : listing.status;
     if (nextStatus !== listing.status) updates.push({ sourceListingId: listing.sourceListingId, status: nextStatus });
   }
   return updates;

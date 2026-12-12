@@ -81,7 +81,26 @@ async function loadApplicationCandidates(db: SupabaseClient, userId: string, sin
     matchById.get(listing.source_listing_id)!,
     complexesById.get(listing.source_listing_id) ?? [],
   ));
-  return selectApplicationCandidates(sources, since);
+  const documentTextsById = await loadDocumentTexts(db, sources.filter((item) => !item.areaTexts.length).map((item) => item.sourceListingId));
+  return selectApplicationCandidates(
+    sources.map((item) => ({ ...item, documentTexts: documentTextsById.get(item.sourceListingId) ?? [] })),
+    since,
+  );
+}
+
+/** 면적 정보가 없는 공고는 분석해 둔 공고문 본문에서 방 개수 표현을 찾도록 본문을 읽어 온다. */
+async function loadDocumentTexts(db: SupabaseClient, listingIds: string[]): Promise<Map<string, string[]>> {
+  const texts = new Map<string, string[]>();
+  if (!listingIds.length) return texts;
+  const { data, error } = await db.from('listing_document_analyses')
+    .select('source_listing_id,text_content')
+    .in('source_listing_id', listingIds)
+    .eq('extraction_status', 'succeeded');
+  if (error) throw error;
+  for (const row of (data ?? []) as Array<{ source_listing_id: string; text_content: string | null }>) {
+    if (row.text_content) texts.set(row.source_listing_id, [...(texts.get(row.source_listing_id) ?? []), row.text_content]);
+  }
+  return texts;
 }
 
 async function loadLatestSyncRun(db: SupabaseClient): Promise<LatestSyncRun | null> {

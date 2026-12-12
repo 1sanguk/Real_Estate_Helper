@@ -30,7 +30,7 @@ export type CandidateSource = PreferenceListing & {
   matchReason?: string;
 };
 
-export type ApplicationCandidate = Omit<CandidateSource, 'addresses' | 'areaTexts' | 'region'> & {
+export type ApplicationCandidate = Omit<CandidateSource, 'addresses' | 'areaTexts' | 'documentTexts' | 'region'> & {
   tier: CandidateTier;
   preferredArea: PreferredArea;
   roomFit: RoomFit;
@@ -72,7 +72,7 @@ export function selectApplicationCandidates(sources: CandidateSource[], since: D
     if (!preference.preferredArea) continue;
     const tier = classifyCandidateTier(source.matchStatus, preference.roomFit);
     if (!tier) continue;
-    const { addresses: _addresses, areaTexts: _areaTexts, region: _region, ...listing } = source;
+    const { addresses: _addresses, areaTexts: _areaTexts, documentTexts: _documentTexts, region: _region, ...listing } = source;
     candidates.push({
       ...listing,
       tier,

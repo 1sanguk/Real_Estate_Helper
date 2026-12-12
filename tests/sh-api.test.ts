@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  expandTwoDigitYears,
   extractShApplicationPeriod,
   isActualShHousingNotice,
   parseShDetail,
@@ -41,6 +42,19 @@ void test('본문의 명시적인 신청기간만 정규화한다', () => {
     '2026-09-15~2026-09-20',
   );
   assert.equal(shApplicationStatus('2026-09-21~2026-09-23', new Date('2026-09-22')), '접수중');
+});
+
+void test('공고문의 두 자리 연도 날짜도 신청기간으로 읽는다', () => {
+  assert.equal(expandTwoDigitYears("‘26. 10. 13.(화) ~ ’26. 10. 15.(목)"), '2026.10.13.(화) ~ 2026.10.15.(목)');
+  assert.equal(expandTwoDigitYears('2026.10.13'), '2026.10.13');
+  assert.equal(
+    extractShApplicationPeriod("접수기간 : '26. 10. 13.(화) ~ '26. 10. 15.(목)"),
+    '2026-10-13~2026-10-15',
+  );
+});
+
+void test('계약 안내 게시글은 모집공고로 보지 않는다', () => {
+  assert.equal(isActualShHousingNotice('(계약안내문 첨부) 제50차 장기전세주택 입주자 모집공고'), false);
 });
 
 void test('상세 페이지에서 공식 첨부파일 다운로드 주소를 만든다', () => {
