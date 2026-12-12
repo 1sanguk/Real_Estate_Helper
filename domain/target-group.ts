@@ -60,3 +60,12 @@ export function assessTargetGroup(title: string, profile: TargetGroupProfile): T
   const rule = TARGET_GROUP_RULES.find((item) => item.keywords.some((keyword) => title.includes(keyword)));
   return rule ? { verdict: rule.assess(profile), label: rule.label } : undefined;
 }
+
+/**
+ * 청년 계층 나이(만 39세 이하)인지 본다.
+ * 청년 매입임대·행복주택 등은 청년·대학생·취업준비생 중 하나면 되고, "졸업 후 2년 이내"는 대학생·취업준비생 자격에만 붙는다.
+ * 청년 나이면 졸업 시기는 따지지 않는다.
+ */
+export function isWithinYouthAge(age: number | null): boolean {
+  return age != null && age <= YOUTH_MAX_AGE;
+}

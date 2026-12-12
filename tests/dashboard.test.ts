@@ -50,6 +50,16 @@ test('공고 조건별 충족·미충족·확인 필요 근거를 반환한다',
   assert.equal(checks.find((check) => check.label === '소득')?.status, '확인 필요');
 });
 
+void test('졸업 후 기간은 대학생·취업준비생 자격 조건이라 청년 나이면 따지지 않고 넘겨도 탈락시키지 않는다', () => {
+  const graduationRule = { rule_key: 'graduation_years_max', operator: 'lte', numeric_value: 2, text_value: null, description: '졸업 또는 중퇴 후 2년 이내', confidence: 0.8 };
+  const listing = mapLhApiResponse([{ PAN_ID: 'happy', PAN_NM: '경기 행복주택 예비입주자 모집공고', CNP_CD_NM: '경기도' }], [])[0];
+  const youth = { ...completeProfile, graduation_date: '2015-02-20' };
+  assert.equal(assessListingWithRules(youth, listing, [graduationRule]).status, '가능성 있음');
+  assert.equal(getEligibilityChecks(youth, listing, [graduationRule]).find((check) => check.label === '졸업 후 기간')?.status, '충족');
+  const older = { ...youth, birth_date: '1980-01-01' };
+  assert.equal(assessListingWithRules(older, listing, [graduationRule]).status, '추가 확인');
+});
+
 test('혼인 기간과 청약 납입 횟수를 실제 프로필 값으로 판정한다', () => {
   const listing = mapLhApiResponse([{ PAN_ID: 'family', PAN_NM: '신혼 공고', CNP_CD_NM: '경기도' }], [])[0];
   const profile = { ...completeProfile, marriage_date: '2024-01-01', subscription_payment_count: 12 };

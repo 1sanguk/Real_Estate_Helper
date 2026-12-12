@@ -1,4 +1,4 @@
-import { assessTargetGroup } from './target-group.ts';
+import { assessTargetGroup, isWithinYouthAge } from './target-group.ts';
 
 export type DashboardProfile = {
   birth_date: string | null;
@@ -409,10 +409,16 @@ export function getEligibilityChecks(
       };
     } else if (rule.rule_key === 'graduation_years_max' && rule.numeric_value != null) {
       const graduationYears = yearsSince(profile.graduation_date);
-      check = {
+      check = isWithinYouthAge(age) ? {
         key: `graduation-${rule.numeric_value}`,
         label: '졸업 후 기간',
-        status: graduationYears == null ? '확인 필요' : graduationYears <= rule.numeric_value ? '충족' : '미충족',
+        status: '충족',
+        detail: `청년 나이라 졸업 시기는 따지지 않습니다(졸업 후 ${rule.numeric_value}년 이내는 대학생·취업준비생 자격).`,
+      } : {
+        key: `graduation-${rule.numeric_value}`,
+        label: '졸업 후 기간',
+        // 졸업 후 기간은 대학생·취업준비생 자격에만 붙으므로 넘겨도 다른 계층으로 지원할 수 있다.
+        status: graduationYears != null && graduationYears <= rule.numeric_value ? '충족' : '확인 필요',
         detail: graduationYears == null ? '졸업일 입력이 필요합니다.' : `졸업 후 약 ${Math.floor(graduationYears)}년 / 기준 ${rule.numeric_value}년 이내`,
       };
     } else if (rule.rule_key === 'children_required') {
@@ -511,8 +517,11 @@ export function assessListingWithRules(
       const years = yearsSince(profile.residence_start_date);
       years == null ? unknown.push('거주 기간') : years * 12 < rule.numeric_value ? unmet.push(rule.description) : checked++;
     } else if (rule.rule_key === 'graduation_years_max' && rule.numeric_value != null) {
+      // 대학생·취업준비생 자격에만 붙는 조건이다. 청년 나이면 따지지 않고, 넘겨도 다른 계층 가능성이 있어 탈락시키지 않는다.
+      if (isWithinYouthAge(age)) continue;
       const years = yearsSince(profile.graduation_date);
-      years == null ? unknown.push('졸업 후 기간') : years > rule.numeric_value ? unmet.push(rule.description) : checked++;
+      if (years != null && years <= rule.numeric_value) checked++;
+      else unknown.push('졸업 후 기간(대학생·취업준비생 자격)');
     } else if (rule.rule_key === 'children_required')
       profile.has_children || profile.is_pregnant ? checked++ : unmet.push(rule.description);
     else if (rule.rule_key === 'activity_status' && rule.text_value)

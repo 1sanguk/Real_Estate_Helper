@@ -9,8 +9,10 @@ export type ListingSchedule = {
   daysUntilDeadline: number;
 };
 
-const START_DATE_KEYS = ['ACP_ST_DTTM', 'RQS_ST_DTTM', 'RQS_ST_DT', 'RQS_SCD'];
-const END_DATE_KEYS = ['ACP_ED_DTTM', 'RQS_ED_DTTM', 'RQS_ED_DT', 'RQS_SCD'];
+// LH 상세정보 API는 청약 접수 시작·마감일을 SBSC_ACP_ST_DT·SBSC_ACP_CLSG_DT로 준다.
+// 서류 제출(PPR_ACP_*)이나 당첨자 발표 날짜는 청약 접수기간이 아니므로 쓰지 않는다.
+const START_DATE_KEYS = ['SBSC_ACP_ST_DT', 'ACP_ST_DTTM', 'RQS_ST_DTTM', 'RQS_ST_DT', 'RQS_SCD'];
+const END_DATE_KEYS = ['SBSC_ACP_CLSG_DT', 'ACP_ED_DTTM', 'RQS_ED_DTTM', 'RQS_ED_DT', 'RQS_SCD'];
 
 function scheduleDate(row: Record<string, unknown>, keys: string[]): string | null {
   for (const key of keys) {

@@ -46,3 +46,16 @@ void test('상세 API의 신청 시작·종료 일시로 누락된 접수 기간
   }]), '2026-09-22~2026-09-22');
   assert.equal(applicationPeriodFromSchedules([{ RQS_SCD: '2026-09-15' }]), '2026-09-15~2026-09-15');
 });
+
+void test('LH 상세정보의 청약 접수 시작·마감일로 접수기간을 만들고 서류 제출 기간은 쓰지 않는다', () => {
+  assert.equal(applicationPeriodFromSchedules([
+    {
+      ACP_DTTM: '2026.12.14 10:00 ~ 2026.12.15 17:00',
+      SBSC_ACP_ST_DT: '2026.12.14',
+      SBSC_ACP_CLSG_DT: '2026.12.15',
+      PPR_ACP_ST_DT: '2026.12.22',
+      PPR_ACP_CLSG_DT: '2026.12.24',
+    },
+    { SBSC_ACP_ST_DT: '2026.12.14', SBSC_ACP_CLSG_DT: '2026.12.16' },
+  ]), '2026-12-14~2026-12-16');
+});
