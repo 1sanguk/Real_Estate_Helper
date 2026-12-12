@@ -53,7 +53,7 @@ void test('면적이 없으면 공고문의 방 개수 표현으로 투룸 여�
   assert.deepEqual(parseRoomCounts('주택형 : 평균전용면적 + C 또는 E (C : 방 2개, E : 방 3개)'), [2, 3]);
   assert.deepEqual(parseRoomCounts('공급 호실 2룸 1실, 원룸 3실 / 10:00 2026.12.1'), [2, 1]);
   assert.equal(assessRoomFit([], ['C : 방 2개']).roomFit, 'fits');
-  assert.equal(assessRoomFit(['전용 33.86㎡'], ['2룸']).roomFit, 'fits');
+  assert.equal(assessRoomFit(['전용 33.86㎡'], ['2룸']).roomFit, 'too-small', '면적을 알면 35㎡ 기준을 따른다');
   assert.equal(assessRoomFit([], ['원룸형 공공기숙사']).roomFit, 'too-small');
   assert.equal(assessRoomFit([], [], '[서울지역본부] 기숙사형 청년주택').roomFit, 'too-small');
   assert.equal(assessRoomFit([], ['방개수 표 참조']).roomFit, 'unknown');

@@ -113,10 +113,10 @@ function roomFitFromArea(areas: number[]): RoomFitAssessment {
 }
 
 /**
- * 투룸 이상 평형이 있는지 판단한다.
- * 1. 공고문에 방 2개 이상 표현이 있으면 투룸 이상
- * 2. 없으면 전용면적 기준(TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM). 면적 문구가 없으면 공고문 본문의 전용면적을 쓴다.
- * 3. 면적도 모르면 원룸 표현만 있거나 1인 거주용 제목일 때 제외, 그 밖에는 확인 필요
+ * 투룸 이상 평형이 있는지 판단한다. 사용자 기준이 면적이므로 면적을 먼저 본다.
+ * 1. 전용면적 기준(TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM). 면적 문구가 없으면 공고문·주택목록의 전용면적을 쓴다.
+ * 2. 면적을 모르면 공고문에 방 2개 이상 표현이 있을 때 투룸 이상
+ * 3. 그것도 없으면 원룸 표현만 있거나 1인 거주용 제목일 때 제외, 그 밖에는 확인 필요
  */
 export function assessRoomFit(
   areaTexts: string[],
@@ -131,8 +131,8 @@ export function assessRoomFit(
   const byArea = roomFitFromArea(areas);
   // 신청 가능한 주택형이 제한되면 공고문의 "방 2개"가 그 주택형 이야기인지 알 수 없으므로 면적만 본다.
   const roomCounts = eligibleAreaLimitSqm === undefined ? documentTexts.flatMap(parseRoomCounts) : [];
-  if (roomCounts.some((count) => count >= MIN_TWO_ROOM_COUNT)) return { ...byArea, roomFit: 'fits' };
   if (byArea.roomFit !== 'unknown') return byArea;
+  if (roomCounts.some((count) => count >= MIN_TWO_ROOM_COUNT)) return { roomFit: 'fits' };
   if (roomCounts.length || SINGLE_OCCUPANCY_TITLE_WORDS.some((word) => title.includes(word))) return { roomFit: 'too-small' };
   return byArea;
 }

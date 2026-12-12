@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { extractEligibilityRules, extractRequiredDocuments } from '../domain/eligibility-extraction.ts';
 import { extractRemoteDocumentText } from '../infrastructure/documents/extract-text.ts';
+import { isSupplyListAttachment } from '../infrastructure/lh/lh-supply-list.ts';
 import { extractShApplicationPeriod, shApplicationStatus } from '../infrastructure/sh/sh-api.ts';
 
 function required(name: string): string {
@@ -18,6 +19,9 @@ const { data: attachments, error: attachmentError } = await db.from('listing_att
   .select('id,source_listing_id,name,document_type,source_url').in('source_listing_id', listingIds)
   .or('document_type.ilike.%공고문%,name.ilike.%.pdf,name.ilike.%.hwpx');
 if (attachmentError) throw attachmentError;
+const { data: attachmentsWithSupplyList, error: supplyListError } = await db.from('listing_attachments')
+  .select('id,source_listing_id,name,source_url').in('source_listing_id', listingIds).ilike('name', '%.xlsx');
+if (supplyListError) throw supplyListError;
 const { data: completedAnalyses, error: completedError } = await db.from('listing_document_analyses')
   .select('attachment_id').eq('extraction_status', 'succeeded');
 if (completedError) throw completedError;
@@ -86,6 +90,29 @@ for (const attachment of pending) {
   }
 }
 console.log(`문서 분석 완료: 전체 ${selected.size}건, 신규 대상 ${pending.length}건, 성공 ${succeeded}건`);
+
+// LH 매입임대의 주택별 전용면적·방 수는 첨부 "공급주택목록"(xlsx)에만 있으므로 따로 읽어 둔다.
+// 후보 판별은 공고문 분석 결과와 함께 이 텍스트에서 평형을 찾는다.
+const supplyLists = (attachmentsWithSupplyList ?? []).filter((attachment) =>
+  isSupplyListAttachment(attachment.name)
+  && (process.env.FORCE_DOCUMENT_ANALYSIS === 'true' || !completedIds.has(attachment.id)));
+let supplyListSucceeded = 0;
+for (const attachment of supplyLists) {
+  try {
+    const text = await extractRemoteDocumentText(attachment.source_url, attachment.name);
+    const { error } = await db.from('listing_document_analyses').upsert({
+      attachment_id: attachment.id, source_listing_id: attachment.source_listing_id,
+      extraction_status: 'succeeded', text_content: text,
+      content_hash: createHash('sha256').update(text).digest('hex'),
+      error_message: null, analyzed_at: new Date().toISOString(),
+    }, { onConflict: 'attachment_id' });
+    if (error) throw error;
+    supplyListSucceeded++;
+  } catch (error) {
+    console.warn(`공급주택목록 분석 실패 (${attachment.source_listing_id}): ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+console.log(`공급주택목록 분석: 대상 ${supplyLists.length}건, 성공 ${supplyListSucceeded}건`);
 
 // 이미 분석한 SH 공고문이라도 접수기간 추출 규칙이 나아지면 다시 읽어 비어 있는 접수기간을 채운다.
 const { data: shWithoutPeriod, error: shError } = await db.from('official_listings')
