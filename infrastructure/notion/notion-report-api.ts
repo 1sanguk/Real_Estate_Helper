@@ -1,4 +1,5 @@
 import { PREFERRED_AREA_LABELS, type ApplicationCandidate } from '../../domain/application-candidates.ts';
+import { createRetryingFetch } from '../http/retrying-fetch.ts';
 import { PREFERENCE_SUMMARY, type DailyReport } from '../../domain/daily-report.ts';
 
 export const NOTION_API_BASE_URL = 'https://api.notion.com/v1';
@@ -23,6 +24,8 @@ export type NotionReportClientOptions = {
   token: string;
   databaseId: string;
   fetchImpl?: FetchLike;
+  /** 일시적 오류 재시도 대기 시간 기준(테스트용) */
+  retryBaseDelayMs?: number;
 };
 
 export class NotionApiError extends Error {
@@ -114,10 +117,10 @@ export class NotionReportClient {
   readonly #databaseId: string;
   readonly #fetch: FetchLike;
 
-  constructor({ token, databaseId, fetchImpl = fetch }: NotionReportClientOptions) {
+  constructor({ token, databaseId, fetchImpl = fetch, retryBaseDelayMs }: NotionReportClientOptions) {
     this.#token = token;
     this.#databaseId = databaseId;
-    this.#fetch = fetchImpl;
+    this.#fetch = createRetryingFetch(fetchImpl, { timeoutMs: REQUEST_TIMEOUT_MS, baseDelayMs: retryBaseDelayMs });
   }
 
   async #request<T>(method: 'POST' | 'PATCH', path: string, body: unknown): Promise<T> {
@@ -129,7 +132,6 @@ export class NotionReportClient {
         'notion-version': NOTION_API_VERSION,
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     if (!response.ok) {
       const detail = await response.json().catch(() => ({})) as { code?: string; message?: string };
