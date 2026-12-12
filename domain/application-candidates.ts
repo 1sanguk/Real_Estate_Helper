@@ -1,4 +1,4 @@
-import { assessHousingPreference, type PreferenceListing, type PreferredArea, type RoomFit } from './housing-preference.ts';
+import { assessHousingPreference, type PreferenceApplicant, type PreferenceListing, type PreferredArea, type RoomFit } from './housing-preference.ts';
 import { koreanTodayDigits, toDateDigits } from './listing-lifecycle.ts';
 
 // 자격 판정 결과와 선호 조건(서울·판교, 투룸 이상)을 합쳐 실제로 지원할 후보만 고른다.
@@ -65,10 +65,10 @@ function compareCandidates(left: ApplicationCandidate, right: ApplicationCandida
 }
 
 /** 진행 중 공고 가운데 지원 후보만 골라 추천 → 새 공고 순으로 정렬한다. */
-export function selectApplicationCandidates(sources: CandidateSource[], since: Date): ApplicationCandidate[] {
+export function selectApplicationCandidates(sources: CandidateSource[], since: Date, applicant?: PreferenceApplicant): ApplicationCandidate[] {
   const candidates: ApplicationCandidate[] = [];
   for (const source of sources) {
-    const preference = assessHousingPreference(source);
+    const preference = assessHousingPreference(source, applicant);
     if (!preference.preferredArea) continue;
     const tier = classifyCandidateTier(source.matchStatus, preference.roomFit);
     if (!tier) continue;

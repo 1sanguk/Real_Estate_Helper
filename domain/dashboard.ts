@@ -1,3 +1,5 @@
+import { assessTargetGroup } from './target-group.ts';
+
 export type DashboardProfile = {
   birth_date: string | null;
   residence_region: string | null;
@@ -444,6 +446,11 @@ export function assessListing(
       tone: 'danger',
       reason: `이 공고는 만 ${listing.minimumAge}세 이상 대상입니다.`,
     } as const;
+  const targetGroup = assessTargetGroup(listing.title, { ...profile, age });
+  if (targetGroup?.verdict === 'unmet')
+    return { status: '어려움', tone: 'danger', reason: `${targetGroup.label} 대상 공고입니다.` } as const;
+  if (targetGroup?.verdict === 'unknown')
+    return { status: '추가 확인', tone: 'warning', reason: `${targetGroup.label} 대상 공고입니다. 해당 여부를 공고문에서 확인해 주세요.` } as const;
   if (profile.residence_region === listing.region)
     return {
       status: '가능성 있음',

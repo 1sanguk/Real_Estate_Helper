@@ -5,7 +5,14 @@ import {
   selectApplicationCandidates,
   type CandidateSource,
 } from '../domain/application-candidates.ts';
-import { assessRoomFit, parseExclusiveAreas, parseRoomCounts, resolvePreferredArea } from '../domain/housing-preference.ts';
+import {
+  assessHousingPreference,
+  assessRoomFit,
+  parseDocumentExclusiveAreas,
+  parseExclusiveAreas,
+  parseRoomCounts,
+  resolvePreferredArea,
+} from '../domain/housing-preference.ts';
 
 const SINCE = new Date('2026-12-11T07:00:00Z');
 
@@ -50,6 +57,20 @@ void test('면적이 없으면 공고문의 방 개수 표현으로 투룸 여�
   assert.equal(assessRoomFit([], ['원룸형 공공기숙사']).roomFit, 'too-small');
   assert.equal(assessRoomFit([], [], '[서울지역본부] 기숙사형 청년주택').roomFit, 'too-small');
   assert.equal(assessRoomFit([], ['방개수 표 참조']).roomFit, 'unknown');
+});
+
+void test('면적 문구가 없으면 공고문 표의 전용면적을 읽는다', () => {
+  const text = `세대 전용면적${' '.repeat(29)}(원)         (월/ 원)      (월/ 원) 주2)   세대\n${' '.repeat(40)}(실사용 면적) 공용면적 공급면적 주1)\n47.28 63.14 1 2F 101호`;
+  assert.deepEqual(parseDocumentExclusiveAreas(text), [47.28]);
+  assert.deepEqual(parseDocumentExclusiveAreas('전용면적이 60제곱미터 이하인 주택으로서 그 취득가격이 2억원 이하'), []);
+  assert.equal(assessRoomFit([], [text]).roomFit, 'fits');
+});
+
+void test('행복주택 36㎡ 이상 주택형은 신혼부부·한부모 계층에만 투룸으로 인정한다', () => {
+  const listing = { region: '서울특별시', title: '서울가좌,휘경 행복주택 예비입주자 모집공고', program: '행복주택', addresses: [], areaTexts: ['16.19~36.39'] };
+  assert.equal(assessHousingPreference(listing, { isCoupleOrNewbornHousehold: false }).roomFit, 'too-small');
+  assert.equal(assessHousingPreference(listing, { isCoupleOrNewbornHousehold: true }).roomFit, 'fits');
+  assert.equal(assessHousingPreference({ ...listing, title: '서울 국민임대', program: '국민임대' }, { isCoupleOrNewbornHousehold: false }).roomFit, 'fits');
 });
 
 void test('자격과 평형으로 추천·확인 필요를 나눈다', () => {

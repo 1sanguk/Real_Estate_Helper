@@ -9,6 +9,8 @@ import {
 import { ACTIVE_LISTING_STATUSES, type LhApiRow } from '../domain/dashboard.ts';
 import { buildDailyDigestText, resolveDigestSyncStatus, type LatestSyncRun } from '../domain/daily-digest.ts';
 import { buildDailyReport } from '../domain/daily-report.ts';
+import type { PreferenceApplicant } from '../domain/housing-preference.ts';
+import { isCoupleOrNewbornHousehold } from '../domain/target-group.ts';
 import { KakaoMessageClient } from '../infrastructure/kakao/kakao-message-api.ts';
 import { complexAreaTexts, complexLocationTexts } from '../infrastructure/lh/lh-complex-fields.ts';
 import { NotionReportClient } from '../infrastructure/notion/notion-report-api.ts';
@@ -85,10 +87,21 @@ async function loadApplicationCandidates(db: SupabaseClient, userId: string, sin
   return selectApplicationCandidates(
     sources.map((item) => ({ ...item, documentTexts: documentTextsById.get(item.sourceListingId) ?? [] })),
     since,
+    await loadApplicant(db, userId),
   );
 }
 
-/** 면적 정보가 없는 공고는 분석해 둔 공고문 본문에서 방 개수 표현을 찾도록 본문을 읽어 온다. */
+/** 계층별로 신청 가능한 주택형(행복주택 신혼부부형 등)을 가리기 위해 수신자의 가구 정보만 읽는다. */
+async function loadApplicant(db: SupabaseClient, userId: string): Promise<PreferenceApplicant> {
+  const { data, error } = await db.from('profiles')
+    .select('is_married,marriage_date,expected_marriage_date,has_children,is_pregnant')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return { isCoupleOrNewbornHousehold: isCoupleOrNewbornHousehold({ age: null, ...data }) };
+}
+
+/** 면적 정보가 없는 공고는 분석해 둔 공고문 본문에서 전용면적과 방 개수 표현을 찾도록 본문을 읽어 온다. */
 async function loadDocumentTexts(db: SupabaseClient, listingIds: string[]): Promise<Map<string, string[]>> {
   const texts = new Map<string, string[]>();
   if (!listingIds.length) return texts;

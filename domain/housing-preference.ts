@@ -16,11 +16,12 @@ export type PreferredArea = 'seoul' | 'pangyo';
 export type PreferenceListing = {
   region: string;
   title: string;
+  program?: string;
   /** 단지 주소 등 위치를 알려주는 문구 */
   addresses: string[];
   /** "전용 39.48~59.8㎡", "51.18 ~ 84.64" 같은 면적 문구 */
   areaTexts: string[];
-  /** 공고문 본문(PDF 텍스트). 면적이 없을 때 방 개수 표현을 찾는 데 쓴다. */
+  /** 공고문 본문(PDF 텍스트). 면적 문구가 없을 때 전용면적과 방 개수 표현을 찾는 데 쓴다. */
   documentTexts?: string[];
 };
 
@@ -54,6 +55,25 @@ export function parseExclusiveAreas(text: string): number[] {
     .filter((value) => value >= MIN_PLAUSIBLE_AREA_SQM && value <= MAX_PLAUSIBLE_AREA_SQM);
 }
 
+// 공고문 표에서 "전용면적" 머리글 뒤 이 거리 안에 처음 나오는 소수 면적을 그 주택의 전용면적으로 본다.
+const DOCUMENT_AREA_LOOKAHEAD_CHARS = 120;
+
+/**
+ * 공고문 본문에서 전용면적을 꺼낸다. 표가 깨져 숫자가 흩어지므로 "전용면적" 바로 뒤의 첫 소수(예: 47.28)만 쓰고,
+ * "전용면적이 60제곱미터 이하" 같은 기준 문구의 정수는 면적으로 보지 않는다.
+ */
+export function parseDocumentExclusiveAreas(rawText: string): number[] {
+  // PDF 표를 텍스트로 바꾸면 칸 사이가 긴 공백·줄바꿈이 되므로 하나로 줄여 거리를 잰다.
+  const text = rawText.replace(/\s+/g, ' ');
+  const areas: number[] = [];
+  for (const match of text.matchAll(/전용\s*면적/g)) {
+    const start = match.index + match[0].length;
+    const area = text.slice(start, start + DOCUMENT_AREA_LOOKAHEAD_CHARS).match(/(?<![\d.,])\d{2,3}\.\d{1,2}(?![\d,])/);
+    if (area) areas.push(Number(area[0]));
+  }
+  return areas.filter((value) => value >= MIN_PLAUSIBLE_AREA_SQM && value <= MAX_PLAUSIBLE_AREA_SQM);
+}
+
 const MIN_TWO_ROOM_COUNT = 2;
 // 1인 단독 거주용(기숙사·창업자 주택)임을 제목에서 바로 알 수 있는 표현
 const SINGLE_OCCUPANCY_TITLE_WORDS = ['기숙사', '도전숙'];
@@ -71,10 +91,19 @@ export function parseRoomCounts(text: string): number[] {
   return counts;
 }
 
+/**
+ * 행복주택은 전용 36㎡ 이상 주택형을 신혼부부·한부모가족 계층에만 공급한다.
+ * 그 계층이 아닌 사용자는 이보다 작은 주택형만 신청할 수 있다.
+ */
+export const HAPPY_HOUSING_COUPLE_UNIT_MIN_SQM = 36;
+
+export function isHappyHousing(listing: Pick<PreferenceListing, 'title' | 'program'>): boolean {
+  return listing.program === '행복주택' || listing.title.includes('행복주택');
+}
+
 type RoomFitAssessment = Pick<PreferenceAssessment, 'roomFit' | 'maxExclusiveAreaSqm'>;
 
-function roomFitFromArea(areaTexts: string[]): RoomFitAssessment {
-  const areas = areaTexts.flatMap(parseExclusiveAreas);
+function roomFitFromArea(areas: number[]): RoomFitAssessment {
   if (!areas.length) return { roomFit: 'unknown' };
   const maxExclusiveAreaSqm = Math.max(...areas);
   return {
@@ -86,21 +115,39 @@ function roomFitFromArea(areaTexts: string[]): RoomFitAssessment {
 /**
  * 투룸 이상 평형이 있는지 판단한다.
  * 1. 공고문에 방 2개 이상 표현이 있으면 투룸 이상
- * 2. 없으면 전용면적 기준(TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM)
+ * 2. 없으면 전용면적 기준(TWO_ROOM_MIN_EXCLUSIVE_AREA_SQM). 면적 문구가 없으면 공고문 본문의 전용면적을 쓴다.
  * 3. 면적도 모르면 원룸 표현만 있거나 1인 거주용 제목일 때 제외, 그 밖에는 확인 필요
  */
-export function assessRoomFit(areaTexts: string[], documentTexts: string[] = [], title = ''): RoomFitAssessment {
-  const roomCounts = documentTexts.flatMap(parseRoomCounts);
-  const byArea = roomFitFromArea(areaTexts);
+export function assessRoomFit(
+  areaTexts: string[],
+  documentTexts: string[] = [],
+  title = '',
+  /** 사용자가 신청할 수 있는 주택형의 전용면적 상한(이 값 미만만 신청 가능). 없으면 모든 주택형 */
+  eligibleAreaLimitSqm?: number,
+): RoomFitAssessment {
+  const listedAreas = areaTexts.flatMap(parseExclusiveAreas);
+  const areas = (listedAreas.length ? listedAreas : documentTexts.flatMap(parseDocumentExclusiveAreas))
+    .filter((area) => eligibleAreaLimitSqm === undefined || area < eligibleAreaLimitSqm);
+  const byArea = roomFitFromArea(areas);
+  // 신청 가능한 주택형이 제한되면 공고문의 "방 2개"가 그 주택형 이야기인지 알 수 없으므로 면적만 본다.
+  const roomCounts = eligibleAreaLimitSqm === undefined ? documentTexts.flatMap(parseRoomCounts) : [];
   if (roomCounts.some((count) => count >= MIN_TWO_ROOM_COUNT)) return { ...byArea, roomFit: 'fits' };
   if (byArea.roomFit !== 'unknown') return byArea;
   if (roomCounts.length || SINGLE_OCCUPANCY_TITLE_WORDS.some((word) => title.includes(word))) return { roomFit: 'too-small' };
   return byArea;
 }
 
-export function assessHousingPreference(listing: PreferenceListing): PreferenceAssessment {
+export type PreferenceApplicant = {
+  /** 신혼부부·신생아·한부모 계층으로 신청할 수 있는지 */
+  isCoupleOrNewbornHousehold: boolean;
+};
+
+export function assessHousingPreference(listing: PreferenceListing, applicant?: PreferenceApplicant): PreferenceAssessment {
+  const eligibleAreaLimitSqm = isHappyHousing(listing) && applicant && !applicant.isCoupleOrNewbornHousehold
+    ? HAPPY_HOUSING_COUPLE_UNIT_MIN_SQM
+    : undefined;
   return {
     preferredArea: resolvePreferredArea([listing.region, listing.title, ...listing.addresses]),
-    ...assessRoomFit(listing.areaTexts, listing.documentTexts, listing.title),
+    ...assessRoomFit(listing.areaTexts, listing.documentTexts, listing.title, eligibleAreaLimitSqm),
   };
 }
