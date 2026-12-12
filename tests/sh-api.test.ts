@@ -49,6 +49,14 @@ void test('상세 페이지에서 공식 첨부파일 다운로드 주소를 만
   assert.match(detail.attachments[0]?.sourceUrl ?? '', /innoFD\.do\?brdId=GS0401&seq=310001&fileTp=A&fileSeq=3/);
 });
 
+void test('공고문이라고만 적은 첨부도 모집공고문으로 분류한다', () => {
+  const detail = parseShDetail(`<script>initParam.downList = [
+    {"brdId":"GS0401","seq":"314150","fileSeq":"1","oriFileNm":"1_[공고문] 자립준비청년 청년 매입임대주택 우선공급.pdf","fileTp":"A"},
+    {"brdId":"GS0401","seq":"314150","fileSeq":"2","oriFileNm":"3_ [첨부] 개인정보 수집이용 동의서.hwp","fileTp":"A"}
+  ];</script>`, '314150');
+  assert.deepEqual(detail.attachments.map((item) => item.documentType), ['모집공고문', '첨부파일']);
+});
+
 void test('SH 수집 결과를 공고와 상세 자료로 반환한다', async () => {
   const previousFetch = globalThis.fetch;
   globalThis.fetch = async (input) => {

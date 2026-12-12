@@ -10,6 +10,8 @@ const EXCLUDED_TITLE_WORDS = [
   '입주 안내', '서류심사대상자', '공급대상자 발표', '예비대상자 발표', '채용', '입찰',
   '상가', '토지 매각', '분양 2차 공고',
 ];
+// "입주자 모집공고문.pdf"뿐 아니라 "1_[공고문] ….pdf"처럼 공고문이라고만 적은 첨부도 모집공고문으로 본다.
+const RECRUITMENT_NOTICE_FILE_PATTERN = /모집\s*공고|공고문/;
 
 export type ShAttachment = {
   name: string;
@@ -153,7 +155,7 @@ export function parseShDetail(html: string, seq: string): { text: string; attach
     });
     return [{
       name: file.oriFileNm,
-      documentType: /모집\s*공고/.test(file.oriFileNm) ? '모집공고문' : '첨부파일',
+      documentType: RECRUITMENT_NOTICE_FILE_PATTERN.test(file.oriFileNm) ? '모집공고문' : '첨부파일',
       sourceUrl: `${SH_ORIGIN}/main/com/file/innoFD.do?${query}`,
     }];
   });

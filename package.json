@@ -12,6 +12,8 @@
     "sync:listings": "node --env-file-if-exists=.env --experimental-strip-types scripts/sync-housing-notices.ts",
     "analyze:documents": "node --env-file-if-exists=.env --experimental-strip-types scripts/analyze-listing-documents.ts",
     "recalculate:matches": "node --env-file-if-exists=.env --experimental-strip-types scripts/recalculate-listing-matches.ts",
+    "kakao:register": "node --env-file-if-exists=.env --experimental-strip-types scripts/register-kakao-recipient.ts",
+    "kakao:digest": "node --env-file-if-exists=.env --experimental-strip-types scripts/send-kakao-digest.ts",
     "start": "vinext start",
     "lint": "oxlint",
     "format": "oxfmt"

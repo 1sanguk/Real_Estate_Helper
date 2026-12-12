@@ -31,4 +31,32 @@
 - `NEXT_PUBLIC_SUPABASE_URL`: Supabase 프로젝트 URL
 - `SUPABASE_SERVICE_ROLE_KEY`: 서버 전용 service role 키
 
+- `KAKAO_REST_API_KEY`: 카카오톡 일일 요약용 Kakao Developers 앱의 REST API 키
+- `KAKAO_CLIENT_SECRET`: 선택값. 카카오 앱의 Client Secret을 켠 경우에만 설정
+- `NOTION_TOKEN`: Notion 내부 통합(integration) 토큰
+- `NOTION_REPORT_DATABASE_ID`: Notion "집 공고" 페이지 아래 "공공주택 일일 리포트" 데이터베이스 ID
+
 비밀값은 저장소 파일이나 `.openai/hosting.json`에 넣지 않는다.
+
+## 비활성화 방지
+
+공개 저장소는 60일 동안 커밋이 없으면 GitHub이 예약 워크플로를 `disabled_inactivity` 상태로 끈다. `keepalive` 작업이 실행마다 이 워크플로를 다시 활성화해 타이머를 초기화한다. 이미 꺼진 상태라면 Actions 화면에서 직접 다시 켜야 한다.
+
+## Notion 상세 리포트와 카카오톡 일일 요약
+
+수집·판정이 끝나면(앞 단계가 실패해도) 운영자 한 명을 위해 다음을 한다.
+
+1. Notion "공공주택 일일 리포트" 데이터베이스에 그날 페이지를 만든다. 수집 상태, 기관별 진행 중 공고 수, 알림별 공고명·기관·접수기간·판정과 근거·공식 원문 링크를 담는다. 같은 날짜로 다시 실행하면 기존 페이지를 보관 처리하고 새로 만든다.
+2. 카카오톡 "나에게 보내기"로 200자 요약과 그날 Notion 페이지 링크를 보낸다. Notion이 실패하면 사이트 링크로 대신 보내고 요약에 실패를 표시한 뒤 작업을 실패로 끝낸다.
+
+- 수신자의 갱신 토큰은 `kakao_digest_recipients` 테이블에 한 행만 저장하며 service role만 접근한다.
+- 지난 발송 이후 생성된 `user_notifications`를 마감 임박 → 새 공고 → 변경 순으로 200자 안에 요약한다. 알림이 없거나 수집이 실패한 날도 발송한다.
+- 카카오가 새 갱신 토큰을 돌려주면 발송 전에 먼저 저장한다.
+
+최초 등록 순서:
+
+1. Kakao Developers에서 앱을 만들고 카카오 로그인 활성화, 리다이렉트 URI 등록, 동의항목 `talk_message` 설정, 제품 링크 관리 웹 도메인에 사이트 도메인과 `https://www.notion.so`를 등록한다.
+1. Notion에서 내부 통합을 만들고 "공공주택 일일 리포트" 데이터베이스에 연결(콘텐츠 사용 권한 부여)한다.
+2. `.env`에 `KAKAO_REST_API_KEY`, `KAKAO_REDIRECT_URI`, `KAKAO_DIGEST_USER_ID`(Supabase 사용자 ID), Supabase 값을 넣는다.
+3. `npm run kakao:register`로 동의 주소를 받아 동의한 뒤, 이동한 주소의 `code` 값으로 `npm run kakao:register -- <code>`를 실행한다.
+4. `npm run kakao:digest`로 시험 발송한다.

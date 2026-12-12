@@ -11,7 +11,24 @@ concurrency:
   group: daily-housing-notice-sync
   cancel-in-progress: false
 
+permissions:
+  contents: read
+
 jobs:
+  # 공개 저장소는 60일간 커밋이 없으면 예약 워크플로가 자동 비활성화된다.
+  # 실행할 때마다 이 워크플로를 다시 활성화해 비활성화 타이머를 초기화한다.
+  # 동기화 성공 여부와 무관하게 돌도록 sync 작업과 분리한다.
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Re-enable this workflow to reset the inactivity timer
+        run: gh api --method PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/daily-listing-sync.yml/enable"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -63,3 +80,14 @@ jobs:
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      # 앞 단계가 실패해도 하루 한 번은 수집 실패 소식까지 받도록 항상 실행한다.
+      - name: Publish Notion report and send KakaoTalk digest
+        if: ${{ !cancelled() }}
+        run: npm run kakao:digest
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          KAKAO_REST_API_KEY: ${{ secrets.KAKAO_REST_API_KEY }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_REPORT_DATABASE_ID: ${{ secrets.NOTION_REPORT_DATABASE_ID }}

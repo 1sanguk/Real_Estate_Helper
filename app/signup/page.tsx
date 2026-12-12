@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { AuthShell } from '@/features/auth/auth-shell';
+import { classifySignupResult } from '@/features/auth/signup-result';
 import { validateNickname, validatePassword, validateUsername } from '@/features/auth/validation';
 import { getSupabaseClient } from '@/lib/supabase/client';
 
@@ -69,7 +70,9 @@ export default function SignupPage() {
         options: { data: { username: form.username.trim().toLowerCase(), nickname: form.nickname.trim() } },
       });
       if (error) throw new Error(/already|registered|exists|duplicate/i.test(error.message) ? '이미 가입된 이메일이거나 아이디·닉네임이 중복됩니다.' : '회원가입에 실패했습니다. 입력 정보를 확인해 주세요.');
-      window.sessionStorage.setItem('signup-complete', data.session ? 'true' : 'verify-email');
+      const outcome = classifySignupResult(data);
+      if (outcome === 'existing-email') throw new Error('이미 가입된 이메일입니다. 기존 아이디로 로그인하거나 비밀번호 재설정을 이용해 주세요.');
+      window.sessionStorage.setItem('signup-complete', outcome === 'signed-in' ? 'true' : 'verify-email');
       router.replace('/login');
     } catch (submitError) {
       setSubmitMessage({ type: 'error', text: submitError instanceof Error ? submitError.message : '회원가입에 실패했습니다. 입력 정보 또는 이미 가입된 이메일인지 확인해 주세요.' });
