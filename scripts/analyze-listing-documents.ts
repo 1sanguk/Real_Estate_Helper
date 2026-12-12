@@ -4,6 +4,7 @@ import { extractEligibilityRules, extractRequiredDocuments } from '../domain/eli
 import { extractRemoteDocumentText } from '../infrastructure/documents/extract-text.ts';
 import { isSupplyListAttachment } from '../infrastructure/lh/lh-supply-list.ts';
 import { extractShApplicationPeriod, shApplicationStatus } from '../infrastructure/sh/sh-api.ts';
+import { fetchAllRows } from '../infrastructure/supabase/fetch-all-rows.ts';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -22,10 +23,12 @@ if (attachmentError) throw attachmentError;
 const { data: attachmentsWithSupplyList, error: supplyListError } = await db.from('listing_attachments')
   .select('id,source_listing_id,name,source_url').in('source_listing_id', listingIds).ilike('name', '%.xlsx');
 if (supplyListError) throw supplyListError;
-const { data: completedAnalyses, error: completedError } = await db.from('listing_document_analyses')
-  .select('attachment_id').eq('extraction_status', 'succeeded');
-if (completedError) throw completedError;
-const completedIds = new Set((completedAnalyses ?? []).map((item) => item.attachment_id));
+// 분석 기록은 마감된 공고까지 쌓이므로 1000건을 넘어도 빠짐없이 읽어 이미 끝난 문서를 다시 받지 않는다.
+const completedAnalyses = await fetchAllRows<{ attachment_id: string }>((from, to) => db.from('listing_document_analyses')
+  .select('attachment_id').eq('extraction_status', 'succeeded')
+  .order('attachment_id')
+  .range(from, to));
+const completedIds = new Set(completedAnalyses.map((item) => item.attachment_id));
 
 const selected = new Map<string, typeof attachments[number]>();
 for (const attachment of attachments ?? []) {

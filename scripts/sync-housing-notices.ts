@@ -10,10 +10,11 @@ import {
 } from '../domain/dashboard.ts';
 import { getListingId, LhApiClient } from '../infrastructure/lh/lh-api.ts';
 import { DEFAULT_HUG_LISTINGS_URL, HugApiClient } from '../infrastructure/hug/hug-api.ts';
-import { DEFAULT_SH_RSS_URL, ShApiClient } from '../infrastructure/sh/sh-api.ts';
+import { DEFAULT_SH_RSS_URL, ShApiClient, shApplicationStatus } from '../infrastructure/sh/sh-api.ts';
 import { runListingChangeWorkflow } from '../application/listing-change-workflow.ts';
 import { preserveKnownListingDetails, type ComparableListing } from '../domain/listing-changes.ts';
 import { applicationPeriodFromSchedules } from '../domain/listing-schedule.ts';
+import { fetchAllRows } from '../infrastructure/supabase/fetch-all-rows.ts';
 import {
   isHousingAnnouncement,
   koreanTodayDigits,
@@ -141,13 +142,24 @@ async function main() {
     });
     const detailById = new Map(details.map((detail) => [detail.panId, detail]));
     const closingDateById = new Map(announcementRows.map((row) => [getListingId(row), sourceText(row.CLSG_DT)]));
-    const todayDigits = koreanTodayDigits(new Date());
+    const now = new Date();
+    const todayDigits = koreanTodayDigits(now);
+    // 기존 공고가 1000건을 넘으므로 전부 읽어야 접수기간 등 이미 알던 값을 빈 값으로 덮어쓰지 않는다.
+    const existingRows = await fetchAllRows<ComparableListing>((from, to) => supabase.from('official_listings')
+      .select('source_listing_id,title,program,region,address,area,units,published_at,application_period,status,minimum_age,source_url')
+      .order('source_listing_id')
+      .range(from, to));
+    const knownPeriodById = new Map(existingRows.map((row) => [row.source_listing_id, sourceText(row.application_period) || undefined]));
     const allListings = [...listings, ...hugResult.listings, ...shResult.listings].map((listing) => {
-      const applicationPeriod = listing.applicationPeriod
+      const collectedPeriod = listing.applicationPeriod
         ?? applicationPeriodFromSchedules(detailById.get(listing.id)?.schedules ?? [])
         ?? undefined;
+      // SH 상세 페이지에 접수기간이 없으면 앞서 공고문에서 찾아 둔 접수기간으로 상태를 다시 정한다.
+      const knownPeriod = collectedPeriod ? undefined : knownPeriodById.get(listing.id);
+      const applicationPeriod = collectedPeriod ?? knownPeriod;
+      const baseStatus = knownPeriod && listing.agency === 'SH' ? shApplicationStatus(knownPeriod, now) : listing.status;
       const deadline = resolveListingDeadline({ closingDate: closingDateById.get(listing.id), applicationPeriod });
-      return { ...listing, applicationPeriod, status: resolveEffectiveStatus(listing.status, deadline, todayDigits) };
+      return { ...listing, applicationPeriod, status: resolveEffectiveStatus(baseStatus, deadline, todayDigits) };
     });
     if (!allListings.length) throw new Error('공식 출처에서 유효한 공고를 찾지 못해 기존 데이터를 보존했습니다.');
     const rawById = new Map(announcementRows.map((row) => [getListingId(row), row]));
@@ -156,15 +168,12 @@ async function main() {
       item,
       rawById.get(item.id) ?? { items: hugResult.rowsById.get(item.id) ?? [] },
     ));
-    const { data: existingRows, error: existingError } = await supabase.from('official_listings')
-      .select('source_listing_id,title,program,region,address,area,units,published_at,application_period,status,minimum_age,source_url');
-    if (existingError) throw existingError;
     const incomingRows = preserveKnownListingDetails(
       collectedRows as ComparableListing[],
-      (existingRows ?? []) as ComparableListing[],
+      existingRows,
     );
     const changeWorkflow = await runListingChangeWorkflow(
-      (existingRows ?? []) as ComparableListing[],
+      existingRows,
       incomingRows as ComparableListing[],
     );
     const { error: listingError } = await supabase.from('official_listings')

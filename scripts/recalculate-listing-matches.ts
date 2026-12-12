@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { assessListingWithRules, mapOfficialListingRow, type DashboardProfile, type StoredEligibilityRule } from '../domain/dashboard.ts';
+import { fetchAllRows } from '../infrastructure/supabase/fetch-all-rows.ts';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -8,16 +9,18 @@ function required(name: string): string {
 }
 
 const db = createClient(required('NEXT_PUBLIC_SUPABASE_URL'), required('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } });
-const [{ data: profiles, error: profileError }, { data: listingRows, error: listingError }, { data: rules, error: ruleError }] = await Promise.all([
+const [{ data: profiles, error: profileError }, { data: listingRows, error: listingError }, rules] = await Promise.all([
   db.from('profiles').select('user_id,birth_date,residence_region,household_size,monthly_income,total_assets,is_homeless,activity_status,household_type,owns_car,car_value,is_married,has_children,child_count,marriage_date,expected_marriage_date,spouse_has_income,youngest_child_birth_date,is_pregnant,graduation_date,receives_livelihood_benefit,receives_housing_benefit,is_near_poverty,is_supported_single_parent,subscription_payment_count,residence_start_date,profile_completed_at').not('profile_completed_at', 'is', null),
   db.from('official_listings').select('*').in('status', ['공고중', '정정공고중', '접수중']),
-  db.from('listing_eligibility_rules').select('source_listing_id,rule_key,operator,numeric_value,text_value,description,confidence'),
+  fetchAllRows<StoredEligibilityRule & { source_listing_id: string }>((from, to) => db.from('listing_eligibility_rules')
+    .select('source_listing_id,rule_key,operator,numeric_value,text_value,description,confidence')
+    .order('source_listing_id').order('rule_key').order('description')
+    .range(from, to)),
 ]);
 if (profileError) throw profileError;
 if (listingError) throw listingError;
-if (ruleError) throw ruleError;
 const grouped: Record<string, StoredEligibilityRule[]> = {};
-for (const rule of rules ?? []) (grouped[rule.source_listing_id] ??= []).push(rule);
+for (const rule of rules) (grouped[rule.source_listing_id] ??= []).push(rule);
 const listings = (listingRows ?? []).map(mapOfficialListingRow);
 const now = new Date().toISOString();
 const matches = (profiles ?? []).flatMap((profile) => listings.map((listing) => {
@@ -29,10 +32,14 @@ for (let index = 0; index < matches.length; index += 1000) {
   if (error) throw error;
 }
 
-const [{ data: preferences }, { data: savedListings }, { data: inactiveListings }] = await Promise.all([
+const [{ data: preferences }, { data: savedListings }, inactiveListings] = await Promise.all([
   db.from('notification_preferences').select('user_id,new_match_enabled,deadline_enabled,deadline_days'),
   db.from('saved_listings').select('user_id,source_listing_id'),
-  db.from('official_listings').select('source_listing_id').not('status', 'in', '(공고중,정정공고중,접수중)'),
+  // 마감된 공고는 1000건을 넘으므로 나눠 읽어야 오래된 판정이 남지 않는다.
+  fetchAllRows<{ source_listing_id: string }>((from, to) => db.from('official_listings')
+    .select('source_listing_id').not('status', 'in', '(공고중,정정공고중,접수중)')
+    .order('source_listing_id')
+    .range(from, to)),
 ]);
 const preferenceByUser = new Map((preferences ?? []).map((item) => [item.user_id, item]));
 const listingById = new Map(listings.map((listing) => [listing.id, listing]));
@@ -81,7 +88,7 @@ for (let index = 0; index < notifications.length; index += 1000) {
   if (error) throw error;
 }
 
-const inactiveIds = (inactiveListings ?? []).map((item) => item.source_listing_id);
+const inactiveIds = inactiveListings.map((item) => item.source_listing_id);
 for (let index = 0; index < inactiveIds.length; index += 500) {
   const { error } = await db.from('user_listing_matches').delete().in('source_listing_id', inactiveIds.slice(index, index + 500));
   if (error) throw error;
