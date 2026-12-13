@@ -65,6 +65,15 @@ void test('소득 비율 기준을 가구원 수별 금액으로 판정하고 �
   assert.equal(assessListingWithRules({ ...general, monthly_income: 400 }, listing, rules).status, '어려움');
 });
 
+void test('대상 계층 확인이 필요한 공고는 공고문 조건을 더 확인해야 해도 계층 확인 이유를 남긴다', () => {
+  const listing = mapLhApiResponse([{ PAN_ID: 'medical', PAN_NM: '신내의료안심주택 잔여세대 모집공고', CNP_CD_NM: '경기도' }], [])[0];
+  const rules = [{ rule_key: 'income_percent_max', operator: 'lte', numeric_value: 70, text_value: null, description: '도시근로자 월평균소득 70% 이하', confidence: 0.8 }];
+  const result = assessListingWithRules({ ...completeProfile, monthly_income: 300 }, listing, rules);
+  assert.equal(result.status, '추가 확인');
+  assert.match(result.reason, /의료취약가구/);
+  assert.match(result.reason, /가산/);
+});
+
 void test('신혼·신생아 공고가 아니면 자녀·태아 요건을 판정에 쓰지 않는다', () => {
   const childrenRule = { rule_key: 'children_required', operator: 'eq', numeric_value: null, text_value: 'true', description: '자녀 또는 태아 요건', confidence: 0.7 };
   const youthListing = mapLhApiResponse([{ PAN_ID: 'y', PAN_NM: '경기 청년 매입임대 모집공고', CNP_CD_NM: '경기도' }], [])[0];

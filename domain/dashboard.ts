@@ -537,8 +537,11 @@ export function assessListingWithRules(
   }
   if (unmet.length)
     return { status: '어려움', tone: 'danger', reason: `공고문 조건 불충족: ${unmet.join(', ')}` } as const;
-  if (unknown.length)
-    return { status: '추가 확인', tone: 'warning', reason: `${checked}개 조건 충족. 추가 확인: ${[...new Set(unknown)].join(', ')}` } as const;
+  if (unknown.length) {
+    // 기본 판정이 이미 "추가 확인"(대상 계층·지역 확인 등)이면 그 이유가 더 중요하므로 앞에 남긴다.
+    const baseReason = base.status === '추가 확인' ? `${base.reason} ` : '';
+    return { status: '추가 확인', tone: 'warning', reason: `${baseReason}${checked}개 조건 충족. 추가 확인: ${[...new Set(unknown)].join(', ')}` } as const;
+  }
   if (base.status === '가능성 있음' && checked)
     return { status: '가능성 있음', tone: 'success', reason: `공고문에서 추출한 ${checked}개 조건과 거주 지역·무주택 조건이 일치합니다.` } as const;
   return base;
