@@ -12,13 +12,13 @@
 (()=>{
 const STORE='deundeun13-key',$=s=>document.querySelector(s),enc=new TextEncoder();
 const derive=async pw=>crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('deundeun13'),iterations:300000},await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['decrypt']);
-const load=async u=>{const r=await fetch(u);if(!r.ok)throw Error('network');return r.arrayBuffer()};
+const load=async(u,cache='default')=>{const r=await fetch(u,{cache});if(!r.ok)throw Error('network');return r.arrayBuffer()};
 const open=(key,b)=>crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12));
 const linkKey=()=>(/[#&]k=([\w-]+)/.exec(location.hash)||[])[1]||'';
 const forget=()=>{try{localStorage.removeItem(STORE)}catch{}};
 const ask=m=>{$('#w').hidden=true;$('form').hidden=false;$('#m').textContent=m||'';$('#p').focus()};
 async function enter(pw){
- let box,key;try{[box,key]=await Promise.all([load('app.bin'),derive(pw)])}catch{return ask('페이지를 불러오지 못했습니다. 인터넷 연결을 확인하세요.')}
+ let box,key;try{[box,key]=await Promise.all([load('app.bin','no-cache'),derive(pw)])}catch{return ask('페이지를 불러오지 못했습니다. 인터넷 연결을 확인하세요.')}
  let html;try{html=await new Response(new Blob([await open(key,box)]).stream().pipeThrough(new DecompressionStream('gzip'))).text()}catch(e){if(e.name==='OperationError'){forget();return ask('암호가 맞지 않습니다.')}return ask('이 브라우저에서는 열 수 없습니다. 브라우저를 최신 버전으로 업데이트하세요.')}
  try{localStorage.setItem(STORE,pw)}catch{}
  window.LINK_KEY=pw;window.openPlan=async no=>URL.createObjectURL(new Blob([await open(key,await load('plans/'+no+'.bin'))],{type:'image/webp'}));
