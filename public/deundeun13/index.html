@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>잠긴 페이지</title>
+<style>body{font:16px/1.6 'Malgun Gothic','Apple SD Gothic Neo',sans-serif;background:#f4f6f7;color:#16202b;margin:0;display:grid;place-items:center;min-height:100vh;word-break:keep-all}form{background:#fff;border:1px solid #dce2e7;border-radius:14px;padding:26px;width:min(380px,calc(100vw - 32px));box-sizing:border-box}h1{font-size:20px;margin:0 0 6px}p{margin:0 0 14px;color:#566271}input,button{font:inherit;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #bcc6ce}button{background:#1f5a46;border-color:#1f5a46;color:#fff;font-weight:700;margin-top:9px;cursor:pointer}#m{color:#b3261e;margin:10px 0 0}</style>
+<form hidden><h1>잠긴 페이지입니다</h1><p>받은 링크를 그대로 열거나 암호를 입력하세요.</p><input id="p" type="password" aria-label="암호" autocomplete="off"><button>열기</button><p id="m" role="alert"></p></form>
+<p id="w">여는 중입니다…</p>
+<script>
+(()=>{
+const STORE='deundeun13-key',$=s=>document.querySelector(s),enc=new TextEncoder();
+const derive=async pw=>crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('deundeun13'),iterations:300000},await crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveKey']),{name:'AES-GCM',length:256},false,['decrypt']);
+const load=async u=>{const r=await fetch(u);if(!r.ok)throw Error('network');return r.arrayBuffer()};
+const open=(key,b)=>crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},key,b.slice(12));
+const forget=()=>{try{localStorage.removeItem(STORE)}catch{}};
+const ask=m=>{$('#w').hidden=true;$('form').hidden=false;$('#m').textContent=m||'';$('#p').focus()};
+async function enter(pw){
+ let box,key;try{[box,key]=await Promise.all([load('app.bin'),derive(pw)])}catch{return ask('페이지를 불러오지 못했습니다. 인터넷 연결을 확인하세요.')}
+ let html;try{html=await new Response(new Blob([await open(key,box)]).stream().pipeThrough(new DecompressionStream('gzip'))).text()}catch(e){if(e.name==='OperationError'){forget();return ask('암호가 맞지 않습니다.')}return ask('이 브라우저에서는 열 수 없습니다. 브라우저를 최신 버전으로 업데이트하세요.')}
+ try{localStorage.setItem(STORE,pw)}catch{}
+ window.LINK_KEY=pw;window.openPlan=async no=>URL.createObjectURL(new Blob([await open(key,await load('plans/'+no+'.bin'))],{type:'image/webp'}));
+ document.open();document.write(html);document.close()}
+$('form').onsubmit=e=>{e.preventDefault();$('#m').textContent='확인하는 중입니다…';enter($('#p').value.trim())};
+let saved='';try{saved=localStorage.getItem(STORE)||''}catch{}
+const k=(/[#&]k=([\w-]+)/.exec(location.hash)||[])[1]||saved;k?enter(k):ask();
+})();
+</script>
+</html>

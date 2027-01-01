@@ -34,6 +34,10 @@ jobs:
         run: touch dist/client/Real_Estate_Helper/.nojekyll
       - name: Add index.html for the basePath root
         run: cp dist/client/Real_Estate_Helper.html dist/client/Real_Estate_Helper/index.html
+      - name: Write the map key for the shared HUG listing page
+        env:
+          NCP_MAPS_CLIENT_ID: ${{ secrets.NCP_MAPS_CLIENT_ID }}
+        run: printf 'window.NCP_KEY="%s";' "$NCP_MAPS_CLIENT_ID" > dist/client/Real_Estate_Helper/deundeun13/ncp-key.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
