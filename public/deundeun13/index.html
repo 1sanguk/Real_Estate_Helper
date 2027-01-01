@@ -21,7 +21,7 @@ async function enter(pw){
  let box,key;try{[box,key]=await Promise.all([load('app.bin','no-cache'),derive(pw)])}catch{return ask('페이지를 불러오지 못했습니다. 인터넷 연결을 확인하세요.')}
  let html;try{html=await new Response(new Blob([await open(key,box)]).stream().pipeThrough(new DecompressionStream('gzip'))).text()}catch(e){if(e.name==='OperationError'){forget();return ask('암호가 맞지 않습니다.')}return ask('이 브라우저에서는 열 수 없습니다. 브라우저를 최신 버전으로 업데이트하세요.')}
  try{localStorage.setItem(STORE,pw)}catch{}
- window.LINK_KEY=pw;window.openPlan=async no=>URL.createObjectURL(new Blob([await open(key,await load('plans/'+no+'.bin'))],{type:'image/webp'}));
+ window.LINK_KEY=pw;const picture=dir=>async no=>URL.createObjectURL(new Blob([await open(key,await load(dir+'/'+no+'.bin'))],{type:'image/webp'}));window.openPlan=picture('plans');window.openIso=picture('iso');
  document.open();document.write(html);document.close()}
 $('form').onsubmit=e=>{e.preventDefault();$('#m').textContent='확인하는 중입니다…';enter($('#p').value.trim())};
 addEventListener('hashchange',()=>{const k=linkKey();if(k){$('form').hidden=true;$('#w').hidden=false;enter(k)}});
